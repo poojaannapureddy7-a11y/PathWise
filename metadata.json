@@ -1,0 +1,6 @@
+{
+  "name": "PathWise — 3D Bengaluru Navigation",
+  "description": "Futuristic 3D public preference-based navigation system for Bengaluru featuring real-world map visualization, manual graph DSA routing, and multi-criteria optimization.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
