@@ -1,6 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  Search,
   ArrowUpDown,
   Car,
   Bike,
@@ -12,9 +11,17 @@ import {
   X,
   Compass,
   AlertCircle,
-  Sparkles,
+  BarChart3,
+  Cpu,
 } from 'lucide-react';
-import { Place, RoutePreferences, RouteResult, TravelMode } from '../utils/types.ts';
+import {
+  ALGORITHM_CATALOG,
+  Place,
+  RoutePreferences,
+  RouteResult,
+  RoutingAlgorithmId,
+  TravelMode,
+} from '../utils/types.ts';
 import { searchLocations } from '../services/geocodingService.ts';
 import { PreferencePanel } from './PreferencePanel.tsx';
 import { RouteCard } from './RouteCard.tsx';
@@ -26,8 +33,9 @@ interface SearchPanelProps {
   onDestinationChange: (place: Place | null) => void;
   preferences: RoutePreferences;
   onPreferencesChange: (prefs: RoutePreferences) => void;
-  preferredAlgorithm: 'A*' | 'Dijkstra';
-  onAlgorithmChange: (algo: 'A*' | 'Dijkstra') => void;
+  preferredAlgorithm: RoutingAlgorithmId;
+  onAlgorithmChange: (algo: RoutingAlgorithmId) => void;
+  onOpenComparison: () => void;
   routes: RouteResult[];
   selectedRouteIndex: number;
   onSelectRouteIndex: (idx: number) => void;
@@ -41,6 +49,14 @@ interface SearchPanelProps {
   onClearError: () => void;
 }
 
+const ALGO_OPTIONS: RoutingAlgorithmId[] = [
+  'astar',
+  'dijkstra',
+  'bidirectional_astar',
+  'bellman_ford',
+  'greedy_bfs',
+];
+
 export const SearchPanel: React.FC<SearchPanelProps> = ({
   source,
   destination,
@@ -50,6 +66,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
   onPreferencesChange,
   preferredAlgorithm,
   onAlgorithmChange,
+  onOpenComparison,
   routes,
   selectedRouteIndex,
   onSelectRouteIndex,
@@ -68,9 +85,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
   const [destSuggestions, setDestSuggestions] = useState<Place[]>([]);
   const [activeInput, setActiveInput] = useState<'source' | 'destination' | null>(null);
   const [showPreferences, setShowPreferences] = useState(false);
-  const [isCollapsed, setIsCollapsed] = useState(false);
 
-  // Sync external prop updates
   useEffect(() => {
     if (source) setSourceQuery(source.name);
   }, [source]);
@@ -79,7 +94,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     if (destination) setDestQuery(destination.name);
   }, [destination]);
 
-  // Debounced search for Source
   useEffect(() => {
     if (activeInput !== 'source' || !sourceQuery || sourceQuery === source?.name) {
       setSourceSuggestions([]);
@@ -92,7 +106,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     return () => clearTimeout(timer);
   }, [sourceQuery, activeInput, source]);
 
-  // Debounced search for Destination
   useEffect(() => {
     if (activeInput !== 'destination' || !destQuery || destQuery === destination?.name) {
       setDestSuggestions([]);
@@ -140,6 +153,8 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     { id: 'transit', label: 'Transit', icon: <Train className="w-4 h-4" /> },
   ];
 
+  const activeAlgoInfo = ALGORITHM_CATALOG[preferredAlgorithm];
+
   return (
     <div className="absolute left-16 top-4 z-20 w-[420px] max-w-[calc(100vw-5rem)] pointer-events-auto flex flex-col gap-3">
       {/* Search & Routing Card */}
@@ -152,7 +167,9 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold tracking-tight text-white">Plan Route</h2>
-              <span className="text-[10px] text-slate-400 font-mono">Bengaluru Graph Routing</span>
+              <span className="text-[10px] text-slate-400 font-mono">
+                Bengaluru Live Traffic Graph
+              </span>
             </div>
           </div>
 
@@ -220,7 +237,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
               </button>
             </div>
 
-            {/* Source Autocomplete Dropdown */}
             {activeInput === 'source' && sourceSuggestions.length > 0 && (
               <div className="absolute left-0 right-0 top-full mt-1.5 z-50 glass-dropdown rounded-xl p-1 shadow-2xl max-h-60 overflow-y-auto">
                 {sourceSuggestions.map(p => (
@@ -291,7 +307,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
               </button>
             </div>
 
-            {/* Destination Autocomplete Dropdown */}
             {activeInput === 'destination' && destSuggestions.length > 0 && (
               <div className="absolute left-0 right-0 top-full mt-1.5 z-50 glass-dropdown rounded-xl p-1 shadow-2xl max-h-60 overflow-y-auto">
                 {destSuggestions.map(p => (
@@ -317,12 +332,9 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
           <div className="mt-2.5 p-2 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-xs text-cyan-300 flex items-center justify-between">
             <span className="flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-cyan-400 animate-bounce" />
-              Click anywhere on the 3D map to set {pickMode === 'source' ? 'start' : 'destination'}
+              Click anywhere on the map to set {pickMode === 'source' ? 'start' : 'destination'}
             </span>
-            <button
-              onClick={() => onSetPickMode('none')}
-              className="text-[10px] underline hover:text-white"
-            >
+            <button onClick={() => onSetPickMode('none')} className="text-[10px] underline hover:text-white">
               Cancel
             </button>
           </div>
@@ -341,36 +353,64 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
           </div>
         )}
 
-        {/* Quick Preference Row & Toggle */}
-        <div className="mt-3 pt-3 border-t border-white/5 flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs text-slate-300">
-            <span className="text-[10px] text-slate-400 uppercase tracking-wider">Profile:</span>
-            <span className="font-semibold capitalize text-cyan-400 font-mono text-[11px]">
-              {preferences.profile.replace('_', ' ')}
-            </span>
-            {preferences.avoidTolls && (
-              <span className="text-[10px] text-amber-300 bg-amber-500/10 px-1 py-0.5 rounded border border-amber-500/20">
-                No Tolls
-              </span>
-            )}
+        {/* Quick Algorithm Selector + Compare Complexity */}
+        <div className="mt-3 pt-3 border-t border-white/5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <Cpu className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <select
+                value={preferredAlgorithm}
+                onChange={e => onAlgorithmChange(e.target.value as RoutingAlgorithmId)}
+                className="bg-slate-900/80 border border-white/10 rounded-lg px-2 py-1 text-[11px] font-semibold text-white focus:outline-none focus:border-cyan-400 flex-1 min-w-0"
+              >
+                {ALGO_OPTIONS.map(id => (
+                  <option key={id} value={id}>
+                    {ALGORITHM_CATALOG[id].name} ({ALGORITHM_CATALOG[id].timeComplexity})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              onClick={onOpenComparison}
+              disabled={!source || !destination}
+              className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-40 transition-colors shrink-0"
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>Compare</span>
+            </button>
           </div>
 
-          <button
-            onClick={() => setShowPreferences(!showPreferences)}
-            className={`flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition-colors ${
-              showPreferences
-                ? 'bg-blue-600/30 border-cyan-400/60 text-cyan-300'
-                : 'bg-slate-900/40 border-white/10 text-slate-300 hover:text-white'
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            <span>{showPreferences ? 'Close Weights' : 'Tune Weights'}</span>
-          </button>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs text-slate-300">
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Profile:</span>
+              <span className="font-semibold capitalize text-cyan-400 font-mono text-[11px]">
+                {preferences.profile.replace('_', ' ')}
+              </span>
+              {preferences.avoidTolls && (
+                <span className="text-[10px] text-amber-300 bg-amber-500/10 px-1 py-0.5 rounded border border-amber-500/20">
+                  No Tolls
+                </span>
+              )}
+            </div>
+
+            <button
+              onClick={() => setShowPreferences(!showPreferences)}
+              className={`flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg border transition-colors ${
+                showPreferences
+                  ? 'bg-blue-600/30 border-cyan-400/60 text-cyan-300'
+                  : 'bg-slate-900/40 border-white/10 text-slate-300 hover:text-white'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>{showPreferences ? 'Close Weights' : 'Tune Weights'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Expandable Advanced Preference Panel */}
         {showPreferences && (
-          <div className="mt-3 pt-3 border-t border-white/5 animate-in fade-in duration-200">
+          <div className="mt-3 pt-3 border-t border-white/5">
             <PreferencePanel
               preferences={preferences}
               onChange={onPreferencesChange}
@@ -393,12 +433,12 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
           {isCalculating ? (
             <>
               <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              <span>Running {preferredAlgorithm} Algorithm...</span>
+              <span>Running {activeAlgoInfo.shortName} Algorithm...</span>
             </>
           ) : (
             <>
               <Navigation2 className="w-4 h-4 fill-white" />
-              <span>Find Best Routes ({preferredAlgorithm})</span>
+              <span>Find Best Routes ({activeAlgoInfo.shortName})</span>
             </>
           )}
         </button>
@@ -406,7 +446,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
       {/* Calculated Routes List */}
       {routes.length > 0 && (
-        <div className="space-y-2 max-h-[calc(100vh-28rem)] overflow-y-auto pr-1">
+        <div className="space-y-2 max-h-[calc(100vh-30rem)] overflow-y-auto pr-1">
           <div className="flex items-center justify-between px-1 text-xs text-slate-400">
             <span>{routes.length} Computed Corridors</span>
             <span className="text-[10px] font-mono text-cyan-400">Click card to select</span>

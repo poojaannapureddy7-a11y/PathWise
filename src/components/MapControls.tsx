@@ -1,9 +1,21 @@
 import React from 'react';
-import { Plus, Minus, Compass, Box, Layers, Maximize2, Minimize2, Navigation } from 'lucide-react';
+import {
+  Plus,
+  Minus,
+  Compass,
+  Box,
+  Layers,
+  Maximize2,
+  Minimize2,
+  Navigation,
+  Activity,
+} from 'lucide-react';
 
 interface MapControlsProps {
   is3D: boolean;
   onToggle3D: () => void;
+  showTraffic: boolean;
+  onToggleTraffic: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetNorth: () => void;
@@ -15,6 +27,8 @@ interface MapControlsProps {
 export const MapControls: React.FC<MapControlsProps> = ({
   is3D,
   onToggle3D,
+  showTraffic,
+  onToggleTraffic,
   onZoomIn,
   onZoomOut,
   onResetNorth,
@@ -26,18 +40,22 @@ export const MapControls: React.FC<MapControlsProps> = ({
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
-      }
+      document.documentElement
+        .requestFullscreen()
+        .then(() => setIsFullscreen(true))
+        .catch(() => {});
+    } else if (document.exitFullscreen) {
+      document
+        .exitFullscreen()
+        .then(() => setIsFullscreen(false))
+        .catch(() => {});
     }
   };
 
   return (
     <div className="absolute right-4 top-20 z-30 flex flex-col gap-2 pointer-events-auto">
       {/* 2D / 3D Toggle */}
-      <div className="glass-panel rounded-xl p-1 flex flex-col shadow-xl">
+      <div className="glass-panel rounded-xl p-1 flex flex-col gap-1 shadow-xl">
         <button
           onClick={onToggle3D}
           title={is3D ? 'Switch to 2D Top-Down View' : 'Switch to 3D Perspective View'}
@@ -49,6 +67,20 @@ export const MapControls: React.FC<MapControlsProps> = ({
         >
           {is3D ? <Box className="w-4 h-4 text-white" /> : <Layers className="w-4 h-4 text-cyan-400" />}
           <span>{is3D ? '3D VIEW' : '2D VIEW'}</span>
+        </button>
+
+        {/* Live Bengaluru Traffic Layer Toggle */}
+        <button
+          onClick={onToggleTraffic}
+          title={showTraffic ? 'Hide Live Bengaluru Traffic' : 'Show Live Bengaluru Traffic'}
+          className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all duration-200 ${
+            showTraffic
+              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 shadow-md shadow-emerald-500/15'
+              : 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent'
+          }`}
+        >
+          <Activity className={`w-4 h-4 ${showTraffic ? 'text-emerald-400' : 'text-slate-400'}`} />
+          <span>TRAFFIC</span>
         </button>
       </div>
 

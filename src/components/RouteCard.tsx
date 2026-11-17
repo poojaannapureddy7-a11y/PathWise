@@ -64,12 +64,17 @@ export const RouteCard: React.FC<RouteCardProps> = ({
       </div>
 
       {/* Main Metrics: Time & Distance */}
-      <div className="flex items-baseline gap-3 my-2.5">
+      <div className="flex flex-wrap items-baseline gap-2.5 my-2.5">
         <div className="flex items-baseline gap-1">
           <span className="text-xl font-extrabold text-white font-mono tabular-nums">
             {formatDuration(route.totalDurationMin)}
           </span>
         </div>
+        {(route.trafficDelayMin || 0) > 0 && (
+          <span className="text-[10px] font-mono text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/25">
+            +{route.trafficDelayMin}m traffic
+          </span>
+        )}
         <span className="text-slate-500">·</span>
         <div className="text-xs font-mono text-slate-300 font-semibold tabular-nums">
           {formatDistance(route.totalDistanceKm)}

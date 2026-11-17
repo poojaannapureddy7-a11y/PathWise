@@ -18,6 +18,83 @@ export interface Place {
 
 export type TravelMode = 'driving' | 'cycling' | 'walking' | 'transit';
 
+export type RoutingAlgorithmId =
+  | 'astar'
+  | 'dijkstra'
+  | 'bidirectional_astar'
+  | 'bellman_ford'
+  | 'greedy_bfs';
+
+export interface AlgorithmInfo {
+  id: RoutingAlgorithmId;
+  name: string;
+  shortName: string;
+  timeComplexity: string;
+  spaceComplexity: string;
+  optimal: boolean;
+  usesHeuristic: boolean;
+  category: string;
+  summary: string;
+}
+
+export const ALGORITHM_CATALOG: Record<RoutingAlgorithmId, AlgorithmInfo> = {
+  astar: {
+    id: 'astar',
+    name: 'A* Search',
+    shortName: 'A*',
+    timeComplexity: 'O((V + E) log V) / O(b^d)',
+    spaceComplexity: 'O(V)',
+    optimal: true,
+    usesHeuristic: true,
+    category: 'Informed Heuristic Search',
+    summary: 'Uses admissible Haversine distance heuristic h(n) to prune search toward destination while guaranteeing optimal cost.',
+  },
+  dijkstra: {
+    id: 'dijkstra',
+    name: "Dijkstra's Algorithm",
+    shortName: 'Dijkstra',
+    timeComplexity: 'O((V + E) log V)',
+    spaceComplexity: 'O(V)',
+    optimal: true,
+    usesHeuristic: false,
+    category: 'Uniform-Cost Greedy Search',
+    summary: 'Expands lowest cumulative cost vertices radially from source using custom Binary Min-Heap; guaranteed optimal.',
+  },
+  bidirectional_astar: {
+    id: 'bidirectional_astar',
+    name: 'Bidirectional A*',
+    shortName: 'Bi-A*',
+    timeComplexity: 'O(b^(d/2))',
+    spaceComplexity: 'O(V)',
+    optimal: true,
+    usesHeuristic: true,
+    category: 'Meet-in-the-Middle Heuristic',
+    summary: 'Searches simultaneously from origin and destination, drastically cutting explored vertices on large urban graphs.',
+  },
+  bellman_ford: {
+    id: 'bellman_ford',
+    name: 'Bellman-Ford',
+    shortName: 'Bellman-Ford',
+    timeComplexity: 'O(V · E)',
+    spaceComplexity: 'O(V)',
+    optimal: true,
+    usesHeuristic: false,
+    category: 'Dynamic Programming Relaxation',
+    summary: 'Relaxes every edge up to |V|-1 passes without a priority queue; handles negative edge bonuses safely.',
+  },
+  greedy_bfs: {
+    id: 'greedy_bfs',
+    name: 'Greedy Best-First',
+    shortName: 'Greedy BFS',
+    timeComplexity: 'O((V + E) log V)',
+    spaceComplexity: 'O(V)',
+    optimal: false,
+    usesHeuristic: true,
+    category: 'Pure Heuristic Search',
+    summary: 'Expands nodes closest to destination by h(n) alone. Minimal node visits, but does not guarantee lowest-cost path.',
+  },
+};
+
 export type PreferenceProfile =
   | 'fastest'
   | 'shortest'
@@ -40,6 +117,7 @@ export interface RoutePreferences {
   preferCyclePaths: boolean;
   preferPedestrian: boolean;
   travelMode: TravelMode;
+  trafficAware?: boolean;
 }
 
 export interface GraphNode {
@@ -83,14 +161,16 @@ export interface RouteResult {
   title: string;
   tagline: string;
   pathNodeIds: string[];
-  coordinates: [number, number][]; // [lng, lat] for MapLibre GeoJSON
+  coordinates: [number, number][]; // [lng, lat]
   totalDistanceKm: number;
   totalDurationMin: number;
+  trafficDelayMin?: number;
   turnCount: number;
   intersectionCount: number;
   hasTolls: boolean;
   tollFeeTotal: number;
-  algorithmUsed: 'Dijkstra' | 'A* Search';
+  algorithmUsed: string;
+  algorithmId: RoutingAlgorithmId;
   preferenceMatchScore: number; // 0 to 100%
   cost: number;
   instructions: TurnInstruction[];
@@ -100,6 +180,36 @@ export interface RouteResult {
     turnCost: number;
     preferenceCost: number;
   };
+}
+
+export interface AlgorithmBenchmark {
+  algorithmId: RoutingAlgorithmId;
+  name: string;
+  shortName: string;
+  timeComplexity: string;
+  spaceComplexity: string;
+  optimalGuarantee: boolean;
+  nodesVisited: number;
+  edgesExplored: number;
+  heapOperations: number;
+  executionTimeMs: number;
+  totalCost: number;
+  distanceKm: number;
+  durationMin: number;
+  pathLength: number;
+  found: boolean;
+}
+
+export interface AlgorithmComparisonReport {
+  algoA: AlgorithmBenchmark;
+  algoB: AlgorithmBenchmark;
+  allBenchmarks: AlgorithmBenchmark[];
+  winnerId: RoutingAlgorithmId;
+  winnerName: string;
+  verdictSummary: string;
+  reasons: string[];
+  graphVertexCount: number;
+  graphEdgeCount: number;
 }
 
 export interface VisualizerStep {

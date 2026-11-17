@@ -1,13 +1,11 @@
 import { Graph } from './Graph.ts';
 import { runAStar } from './AStar.ts';
 import { runDijkstra } from './Dijkstra.ts';
+import { runAlgorithm } from './algorithmBenchmark.ts';
 import { reconstructRoute } from './PathReconstruction.ts';
 import { getDefaultPreferences } from './costFunction.ts';
-import { RoutePreferences, RouteResult } from '../utils/types.ts';
+import { RoutePreferences, RouteResult, RoutingAlgorithmId } from '../utils/types.ts';
 
-/**
- * Calculates similarity between two paths based on Jaccard node overlap.
- */
 function calculatePathOverlap(path1: string[], path2: string[]): number {
   if (path1.length === 0 || path2.length === 0) return 0;
   const set1 = new Set(path1);
@@ -25,14 +23,12 @@ export function generateAlternativeRoutes(
   startNodeId: string,
   targetNodeId: string,
   userPrefs: RoutePreferences,
-  preferredAlgorithm: 'A*' | 'Dijkstra' = 'A*'
+  preferredAlgorithm: RoutingAlgorithmId = 'astar'
 ): RouteResult[] {
   const routes: RouteResult[] = [];
 
-  // 1. Primary Optimal Route
-  const primaryResult = preferredAlgorithm === 'A*'
-    ? runAStar(graph, startNodeId, targetNodeId, userPrefs)
-    : runDijkstra(graph, startNodeId, targetNodeId, userPrefs);
+  // 1. Primary Route using the user's chosen DSA algorithm
+  const primaryResult = runAlgorithm(graph, preferredAlgorithm, startNodeId, targetNodeId, userPrefs);
 
   if (primaryResult.pathNodeIds.length < 2) {
     return [];
@@ -50,7 +46,7 @@ export function generateAlternativeRoutes(
     graph,
     primaryResult.pathNodeIds,
     userPrefs,
-    preferredAlgorithm === 'A*' ? 'A* Search' : 'Dijkstra',
+    preferredAlgorithm,
     primaryTitle,
     'Best balance of your active preferences'
   );
@@ -60,7 +56,6 @@ export function generateAlternativeRoutes(
   }
 
   // 2. Alternative Route via Edge Penalty (Plateau / KSP heuristic)
-  // Penalize edges used in the primary route
   const edgePenalties = new Map<string, number>();
   for (let i = 0; i < primaryResult.pathNodeIds.length - 1; i++) {
     const u = primaryResult.pathNodeIds[i];
@@ -79,7 +74,7 @@ export function generateAlternativeRoutes(
       graph,
       altResult1.pathNodeIds,
       userPrefs,
-      'A* Search',
+      'astar',
       'Alternative Corridor',
       'Diversion avoiding primary congested segments'
     );
@@ -112,7 +107,7 @@ export function generateAlternativeRoutes(
         graph,
         compResult.pathNodeIds,
         compPrefs,
-        'Dijkstra',
+        'dijkstra',
         compTitle,
         `Optimized for ${complementaryProfile.replace('_', ' ')}`
       );

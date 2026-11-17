@@ -1,4 +1,5 @@
 import { GraphEdge, RoutePreferences } from '../utils/types.ts';
+import { getEdgeTrafficMultiplier } from '../services/trafficService.ts';
 
 export interface EdgeCostResult {
   totalCost: number;
@@ -32,7 +33,7 @@ export function calculateEdgeCost(
   const normalizedDistance = edge.distanceKm / DISTANCE_NORM;
   const distanceCost = prefs.distanceWeight * normalizedDistance;
 
-  // 2. Adjust travel time for mode
+  // 2. Adjust travel time for mode and live Bengaluru traffic
   let effectiveTimeMin = edge.travelTimeMin;
   if (prefs.travelMode === 'walking') {
     // Avg walking speed ~ 4.5 km/h -> 1 km is ~13.3 mins
@@ -40,6 +41,9 @@ export function calculateEdgeCost(
   } else if (prefs.travelMode === 'cycling') {
     // Avg cycling speed ~ 15 km/h -> 1 km is 4 mins
     effectiveTimeMin = (edge.distanceKm / 15) * 60;
+  } else if (prefs.trafficAware !== false) {
+    const traffic = getEdgeTrafficMultiplier(edge);
+    effectiveTimeMin = edge.travelTimeMin * traffic.multiplier;
   }
   const normalizedTime = effectiveTimeMin / TIME_NORM;
   const timeCost = prefs.timeWeight * normalizedTime;
@@ -123,6 +127,7 @@ export function getDefaultPreferences(profile: RoutePreferences['profile'], mode
     preferCyclePaths: mode === 'cycling',
     preferPedestrian: mode === 'walking',
     travelMode: mode,
+    trafficAware: true,
   };
 
   switch (profile) {
