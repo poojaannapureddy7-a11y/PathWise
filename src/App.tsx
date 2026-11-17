@@ -131,7 +131,7 @@ export default function App() {
       <div className="relative flex-1 w-full overflow-hidden">
         <Sidebar activePage={activePage} onSelectPage={setActivePage} />
 
-        <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['marker']}>
+        <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['marker', 'routes']} region="IN" language="en">
           <main className="w-full h-full">
             {activePage === 'dashboard' && (
               <Dashboard

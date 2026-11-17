@@ -1,6 +1,6 @@
 /**
  * Custom Min Heap implementation in TypeScript.
- * Optimized for Dijkstra's Algorithm and A* Search.
+ * Optimized for Dijkstra's Algorithm and Greedy Best-First Search.
  * Includes position tracking for O(log N) decreaseKey and telemetry counters.
  */
 

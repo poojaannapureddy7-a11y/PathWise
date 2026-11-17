@@ -7,8 +7,6 @@ import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
-  Clock,
-  GitBranch,
   Zap,
 } from 'lucide-react';
 import {
@@ -31,13 +29,7 @@ interface AlgorithmComparisonModalProps {
   onApplyWinner: (id: RoutingAlgorithmId) => void;
 }
 
-const ALL_ALGO_IDS: RoutingAlgorithmId[] = [
-  'astar',
-  'dijkstra',
-  'bidirectional_astar',
-  'bellman_ford',
-  'greedy_bfs',
-];
+const ALL_ALGO_IDS: RoutingAlgorithmId[] = ['dijkstra', 'bellman_ford', 'greedy_bfs'];
 
 export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> = ({
   isOpen,
@@ -66,7 +58,6 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
       <div className="glass-panel w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl border border-cyan-500/30 shadow-2xl p-6 text-slate-100 space-y-5">
-        {/* Header */}
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
           <div>
             <div className="flex items-center gap-2 text-xs font-mono text-cyan-400">
@@ -98,7 +89,6 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
           </button>
         </div>
 
-        {/* Two-Algorithm Picker */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="p-3.5 rounded-xl bg-slate-900/60 border border-cyan-500/30">
             <label className="text-[11px] font-mono uppercase tracking-wider text-cyan-400 block mb-1.5">
@@ -147,7 +137,6 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
           </div>
         ) : (
           <>
-            {/* Winner / Best Algorithm Recommendation Banner */}
             <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-950/60 via-cyan-950/40 to-blue-950/50 border border-emerald-400/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
@@ -177,7 +166,6 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
               </button>
             </div>
 
-            {/* Head-to-Head Metrics Bars */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {[
                 { label: 'Algorithm A', data: report.algoA, accent: 'cyan' },
@@ -218,7 +206,6 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                       )}
                     </div>
 
-                    {/* Theoretical Complexity */}
                     <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-950/60 p-2.5 rounded-lg border border-white/5">
                       <div>
                         <span className="text-slate-400 block text-[10px]">Time Complexity</span>
@@ -234,7 +221,6 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                       </div>
                     </div>
 
-                    {/* Visual Bars */}
                     <div className="space-y-2.5 text-xs">
                       <div>
                         <div className="flex justify-between text-[11px] mb-1">
@@ -292,7 +278,6 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                       </div>
                     </div>
 
-                    {/* Footer Stats */}
                     <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[11px] font-mono text-slate-400">
                       <span>Heap Ops: {data.heapOperations}</span>
                       <span>Cost: {data.found ? data.totalCost : 'N/A'}</span>
@@ -303,15 +288,14 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
               })}
             </div>
 
-            {/* Full 5-Algorithm Benchmark Matrix */}
             <div className="rounded-xl bg-slate-900/50 border border-white/10 overflow-hidden">
               <div className="px-4 py-2.5 bg-slate-950/60 border-b border-white/10 flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
                   <Cpu className="w-4 h-4 text-cyan-400" />
-                  <span>All 5 Algorithms — Live Bengaluru Graph Benchmark</span>
+                  <span>All 3 Algorithms — Live Bengaluru Graph Benchmark</span>
                 </div>
                 <span className="text-[10px] font-mono text-slate-400">
-                  Click any row to assign to A / B
+                  Click any row to assign to B
                 </span>
               </div>
 

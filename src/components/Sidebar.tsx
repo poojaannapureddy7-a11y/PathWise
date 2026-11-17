@@ -20,7 +20,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activePage, onSelectPage }) =>
   const navItems: { id: ActivePage; label: string; icon: React.ReactNode; tooltip: string }[] = [
     { id: 'dashboard', label: 'Plan Route', icon: <Navigation2 className="w-5 h-5" />, tooltip: 'Plan Route & Multi-Criteria Navigation' },
     { id: 'explore', label: 'Explore', icon: <Compass className="w-5 h-5" />, tooltip: 'Explore Bengaluru 3D Landmarks & Places' },
-    { id: 'visualizer', label: 'DSA Visualizer', icon: <GitGraph className="w-5 h-5" />, tooltip: 'Dijkstra & A* Step-by-Step Algorithm Trace' },
+    { id: 'visualizer', label: 'DSA Visualizer', icon: <GitGraph className="w-5 h-5" />, tooltip: 'Dijkstra, Bellman-Ford & Greedy BFS Trace' },
     { id: 'saved', label: 'Saved', icon: <Bookmark className="w-5 h-5" />, tooltip: 'Saved Locations & Recent Routes' },
     { id: 'about', label: 'About', icon: <Info className="w-5 h-5" />, tooltip: 'Project Overview & Mathematical Formulation' },
   ];

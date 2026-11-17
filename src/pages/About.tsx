@@ -125,20 +125,20 @@ export const About: React.FC = () => {
           </h2>
           <ul className="space-y-2 text-xs text-slate-300">
             <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
-              <span className="font-bold text-white block">A* Search with Haversine Heuristic</span>
-              <span className="text-[11px] text-slate-400">Uses an admissible straight-line distance heuristic to prune search space towards target destination.</span>
-            </li>
-            <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
               <span className="font-bold text-white block">Dijkstra's Algorithm</span>
-              <span className="text-[11px] text-slate-400">Guarantees global minimal cost path using priority queue edge relaxation.</span>
+              <span className="text-[11px] text-slate-400">Guarantees global minimal cost path in O((V + E) log V) using priority queue edge relaxation.</span>
             </li>
             <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
-              <span className="font-bold text-white block">Penalty-Based Alternative Route Generation</span>
-              <span className="text-[11px] text-slate-400">Penalizes primary corridor edges to discover structurally diverse secondary alternatives.</span>
+              <span className="font-bold text-white block">Bellman-Ford Relaxation</span>
+              <span className="text-[11px] text-slate-400">Performs O(V · E) dynamic programming edge relaxation passes with early termination.</span>
             </li>
             <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
-              <span className="font-bold text-white block">Bearing-Based Turn Classification</span>
-              <span className="text-[11px] text-slate-400">Calculates forward azimuth changes to emit turn-by-turn guidance and quantify junction complexity.</span>
+              <span className="font-bold text-white block">Greedy Best-First Search</span>
+              <span className="text-[11px] text-slate-400">Explores vertices prioritized purely by Haversine straight-line distance toward destination.</span>
+            </li>
+            <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
+              <span className="font-bold text-white block">Traffic & Penalty-Based Alternative Routing</span>
+              <span className="text-[11px] text-slate-400">Penalizes congested bottlenecks and primary corridor edges to discover low-traffic alternatives.</span>
             </li>
           </ul>
         </div>

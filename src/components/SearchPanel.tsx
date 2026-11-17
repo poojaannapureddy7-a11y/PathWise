@@ -13,6 +13,7 @@ import {
   AlertCircle,
   BarChart3,
   Cpu,
+  TrafficCone,
 } from 'lucide-react';
 import {
   ALGORITHM_CATALOG,
@@ -25,6 +26,7 @@ import {
 import { searchLocations } from '../services/geocodingService.ts';
 import { PreferencePanel } from './PreferencePanel.tsx';
 import { RouteCard } from './RouteCard.tsx';
+import { getDefaultPreferences } from '../algorithms/costFunction.ts';
 
 interface SearchPanelProps {
   source: Place | null;
@@ -49,13 +51,7 @@ interface SearchPanelProps {
   onClearError: () => void;
 }
 
-const ALGO_OPTIONS: RoutingAlgorithmId[] = [
-  'astar',
-  'dijkstra',
-  'bidirectional_astar',
-  'bellman_ford',
-  'greedy_bfs',
-];
+const ALGO_OPTIONS: RoutingAlgorithmId[] = ['dijkstra', 'bellman_ford', 'greedy_bfs'];
 
 export const SearchPanel: React.FC<SearchPanelProps> = ({
   source,
@@ -146,6 +142,14 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     });
   };
 
+  const handleQuickLessTraffic = () => {
+    if (preferences.preferLessTraffic) {
+      onPreferencesChange(getDefaultPreferences('balanced', preferences.travelMode));
+    } else {
+      onPreferencesChange(getDefaultPreferences('less_traffic', preferences.travelMode));
+    }
+  };
+
   const travelModes: { id: TravelMode; label: string; icon: React.ReactNode }[] = [
     { id: 'driving', label: 'Driving', icon: <Car className="w-4 h-4" /> },
     { id: 'cycling', label: 'Cycling', icon: <Bike className="w-4 h-4" /> },
@@ -157,7 +161,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
   return (
     <div className="absolute left-16 top-4 z-20 w-[420px] max-w-[calc(100vw-5rem)] pointer-events-auto flex flex-col gap-3">
-      {/* Search & Routing Card */}
       <div className="glass-panel rounded-2xl p-4 shadow-2xl transition-all">
         {/* Top Bar: Title & Travel Mode Tabs */}
         <div className="flex items-center justify-between mb-3 pb-3 border-b border-white/5">
@@ -173,7 +176,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
             </div>
           </div>
 
-          {/* Travel Mode Selector */}
           <div className="flex items-center gap-1 p-1 bg-slate-900/60 rounded-xl border border-white/5">
             {travelModes.map(tm => {
               const active = preferences.travelMode === tm.id;
@@ -197,7 +199,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
         {/* Inputs Section */}
         <div className="space-y-2 relative">
-          {/* Source Input */}
           <div className="relative">
             <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/60 rounded-xl border border-white/10 focus-within:border-cyan-400/80 transition-all">
               <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 ring-4 ring-cyan-400/20 shrink-0" />
@@ -256,7 +257,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
             )}
           </div>
 
-          {/* Swap Button */}
           <div className="flex justify-end -my-1 pr-4 relative z-10">
             <button
               onClick={handleSwap}
@@ -267,7 +267,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
             </button>
           </div>
 
-          {/* Destination Input */}
           <div className="relative">
             <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/60 rounded-xl border border-white/10 focus-within:border-cyan-400/80 transition-all">
               <span className="w-2.5 h-2.5 rounded-full bg-blue-500 ring-4 ring-blue-500/20 shrink-0" />
@@ -327,20 +326,21 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
           </div>
         </div>
 
-        {/* Map Pick Instruction Banner */}
         {pickMode !== 'none' && (
           <div className="mt-2.5 p-2 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-xs text-cyan-300 flex items-center justify-between">
             <span className="flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-cyan-400 animate-bounce" />
               Click anywhere on the map to set {pickMode === 'source' ? 'start' : 'destination'}
             </span>
-            <button onClick={() => onSetPickMode('none')} className="text-[10px] underline hover:text-white">
+            <button
+              onClick={() => onSetPickMode('none')}
+              className="text-[10px] underline hover:text-white"
+            >
               Cancel
             </button>
           </div>
         )}
 
-        {/* Error Banner */}
         {error && (
           <div className="mt-2.5 p-2 rounded-lg bg-red-950/50 border border-red-500/30 text-xs text-red-300 flex items-center justify-between">
             <span className="flex items-center gap-1.5">
@@ -353,7 +353,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
           </div>
         )}
 
-        {/* Quick Algorithm Selector + Compare Complexity */}
+        {/* Algorithm Selector, Less Traffic Button & Tune Weights */}
         <div className="mt-3 pt-3 border-t border-white/5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -381,17 +381,25 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs text-slate-300">
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Profile:</span>
-              <span className="font-semibold capitalize text-cyan-400 font-mono text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              onClick={handleQuickLessTraffic}
+              title="Prioritize corridors with less traffic congestion"
+              className={`flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-colors ${
+                preferences.preferLessTraffic
+                  ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 shadow-sm shadow-emerald-500/15'
+                  : 'bg-slate-900/40 border-white/10 text-slate-300 hover:text-white'
+              }`}
+            >
+              <TrafficCone className="w-3.5 h-3.5" />
+              <span>Less Traffic</span>
+            </button>
+
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
+              <span className="text-[10px] text-slate-400 uppercase">Mode:</span>
+              <span className="font-semibold capitalize text-cyan-400 font-mono">
                 {preferences.profile.replace('_', ' ')}
               </span>
-              {preferences.avoidTolls && (
-                <span className="text-[10px] text-amber-300 bg-amber-500/10 px-1 py-0.5 rounded border border-amber-500/20">
-                  No Tolls
-                </span>
-              )}
             </div>
 
             <button
@@ -403,12 +411,11 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
               }`}
             >
               <Sliders className="w-3.5 h-3.5" />
-              <span>{showPreferences ? 'Close Weights' : 'Tune Weights'}</span>
+              <span>{showPreferences ? 'Close' : 'Tune Weights'}</span>
             </button>
           </div>
         </div>
 
-        {/* Expandable Advanced Preference Panel */}
         {showPreferences && (
           <div className="mt-3 pt-3 border-t border-white/5">
             <PreferencePanel
@@ -420,7 +427,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
           </div>
         )}
 
-        {/* Primary Find Route Button */}
         <button
           onClick={onCalculateRoute}
           disabled={isCalculating || !source || !destination}
@@ -444,7 +450,6 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
         </button>
       </div>
 
-      {/* Calculated Routes List */}
       {routes.length > 0 && (
         <div className="space-y-2 max-h-[calc(100vh-30rem)] overflow-y-auto pr-1">
           <div className="flex items-center justify-between px-1 text-xs text-slate-400">

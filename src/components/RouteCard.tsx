@@ -1,7 +1,15 @@
 import React, { useState } from 'react';
 import { RouteResult } from '../utils/types.ts';
 import { formatDistance, formatDuration } from '../utils/geoUtils.ts';
-import { Clock, CornerDownRight, ShieldAlert, ChevronDown, ChevronUp, Bookmark, BookmarkCheck, Sparkles, Activity } from 'lucide-react';
+import {
+  CornerDownRight,
+  ShieldAlert,
+  ChevronDown,
+  ChevronUp,
+  Bookmark,
+  BookmarkCheck,
+  Activity,
+} from 'lucide-react';
 
 interface RouteCardProps {
   route: RouteResult;
@@ -20,6 +28,20 @@ export const RouteCard: React.FC<RouteCardProps> = ({
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
 
+  const trafficLabel =
+    route.trafficLevel === 'heavy'
+      ? 'Heavy Traffic'
+      : route.trafficLevel === 'moderate'
+      ? 'Moderate Traffic'
+      : 'Less Traffic';
+
+  const trafficColor =
+    route.trafficLevel === 'heavy'
+      ? 'text-red-300 bg-red-500/15 border-red-500/30'
+      : route.trafficLevel === 'moderate'
+      ? 'text-amber-300 bg-amber-500/15 border-amber-500/30'
+      : 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30';
+
   return (
     <div
       onClick={onSelect}
@@ -29,10 +51,10 @@ export const RouteCard: React.FC<RouteCardProps> = ({
           : 'bg-slate-900/40 border-white/10 hover:border-white/20 hover:bg-slate-900/60'
       }`}
     >
-      {/* Top Header: Title & Match Score */}
+      {/* Top Header */}
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h4 className="font-bold text-sm text-white tracking-tight">{route.title}</h4>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/20 text-cyan-300 border border-blue-500/30">
               {route.algorithmUsed}
@@ -50,31 +72,36 @@ export const RouteCard: React.FC<RouteCardProps> = ({
           </div>
           {onSave && (
             <button
-              onClick={(e) => {
+              onClick={e => {
                 e.stopPropagation();
                 onSave(route);
               }}
               title={isSaved ? 'Saved to favorites' : 'Save route to favorites'}
               className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-amber-400 transition-colors"
             >
-              {isSaved ? <BookmarkCheck className="w-4 h-4 text-amber-400" /> : <Bookmark className="w-4 h-4" />}
+              {isSaved ? (
+                <BookmarkCheck className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Bookmark className="w-4 h-4" />
+              )}
             </button>
           )}
         </div>
       </div>
 
-      {/* Main Metrics: Time & Distance */}
-      <div className="flex flex-wrap items-baseline gap-2.5 my-2.5">
-        <div className="flex items-baseline gap-1">
-          <span className="text-xl font-extrabold text-white font-mono tabular-nums">
-            {formatDuration(route.totalDurationMin)}
-          </span>
-        </div>
+      {/* Main Metrics: Time, Traffic, Distance, Turns */}
+      <div className="flex flex-wrap items-baseline gap-2 my-2.5">
+        <span className="text-xl font-extrabold text-white font-mono tabular-nums">
+          {formatDuration(route.totalDurationMin)}
+        </span>
         {(route.trafficDelayMin || 0) > 0 && (
           <span className="text-[10px] font-mono text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/25">
-            +{route.trafficDelayMin}m traffic
+            +{route.trafficDelayMin}m delay
           </span>
         )}
+        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${trafficColor}`}>
+          {trafficLabel}
+        </span>
         <span className="text-slate-500">·</span>
         <div className="text-xs font-mono text-slate-300 font-semibold tabular-nums">
           {formatDistance(route.totalDistanceKm)}
@@ -82,18 +109,43 @@ export const RouteCard: React.FC<RouteCardProps> = ({
         <span className="text-slate-500">·</span>
         <div className="text-xs text-slate-400 flex items-center gap-1">
           <CornerDownRight className="w-3.5 h-3.5 text-slate-400" />
-          <span>{route.turnCount} {route.turnCount === 1 ? 'turn' : 'turns'}</span>
+          <span>
+            {route.turnCount} {route.turnCount === 1 ? 'turn' : 'turns'}
+          </span>
         </div>
       </div>
 
-      {/* Toll & Intersection Attributes */}
-      <div className="flex items-center gap-3 text-[11px] text-slate-400 border-t border-white/5 pt-2">
-        <div className="flex items-center gap-1">
-          <Activity className="w-3.5 h-3.5 text-blue-400" />
-          <span>{route.intersectionCount} nodes</span>
+      {/* Real-time Green / Yellow / Red Corridor Bar */}
+      {route.trafficSegments && route.trafficSegments.length > 0 && (
+        <div
+          className="flex items-center gap-0.5 h-1.5 w-full rounded-full overflow-hidden bg-slate-950/80 mb-2.5"
+          title="Segment-by-segment traffic flow: Green = Smooth, Yellow = Slow, Red = Heavy"
+        >
+          {route.trafficSegments.map((seg, i) => (
+            <div
+              key={i}
+              style={{ backgroundColor: seg.colorHex }}
+              className="h-full flex-1 opacity-90"
+              title={`${seg.streetName}: ${
+                seg.severity === 'low'
+                  ? 'Clear (Green)'
+                  : seg.severity === 'moderate'
+                  ? 'Moderate (Yellow)'
+                  : 'Heavy (Red)'
+              }`}
+            />
+          ))}
         </div>
-        <span className="text-slate-600">·</span>
-        <div className="flex items-center gap-1">
+      )}
+
+      {/* Toll & Weighted Cost Breakdown */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 border-t border-white/5 pt-2">
+        <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1">
+            <Activity className="w-3.5 h-3.5 text-blue-400" />
+            <span>{route.intersectionCount} nodes</span>
+          </div>
+          <span className="text-slate-600">·</span>
           {route.hasTolls ? (
             <span className="text-amber-300 flex items-center gap-1">
               <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
@@ -103,25 +155,26 @@ export const RouteCard: React.FC<RouteCardProps> = ({
             <span className="text-emerald-400">Toll-Free</span>
           )}
         </div>
-        <span className="text-slate-600">·</span>
-        <div className="font-mono text-[10px] text-slate-400">
-          Cost: {route.cost}
+        <div className="font-mono text-[10px] text-cyan-300">
+          Cost: {route.cost} (D:{route.costBreakdown.distanceCost} T:{route.costBreakdown.timeCost}{' '}
+          R:{route.costBreakdown.turnCost} P:{route.costBreakdown.preferenceCost})
         </div>
       </div>
 
       {/* Expand Turn Instructions Toggle */}
       <button
-        onClick={(e) => {
+        onClick={e => {
           e.stopPropagation();
           setIsExpanded(!isExpanded);
         }}
         className="w-full mt-2.5 pt-2 border-t border-white/5 flex items-center justify-between text-[11px] text-cyan-400 hover:text-cyan-300 transition-colors"
       >
-        <span>{isExpanded ? 'Hide turn-by-turn directions' : `View ${route.instructions.length} directions`}</span>
+        <span>
+          {isExpanded ? 'Hide turn-by-turn directions' : `View ${route.instructions.length} directions`}
+        </span>
         {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
       </button>
 
-      {/* Expandable Step-by-Step Directions */}
       {isExpanded && (
         <div className="mt-2 pt-2 space-y-2 border-t border-white/5 max-h-56 overflow-y-auto pr-1">
           {route.instructions.map((step, idx) => (

@@ -3,12 +3,13 @@ import {
   ALGORITHM_CATALOG,
   RoutePreferences,
   RouteResult,
+  RouteTrafficSegment,
   RoutingAlgorithmId,
   TurnInstruction,
 } from '../utils/types.ts';
 import { calculateBearing, classifyTurn, haversineDistanceKm } from '../utils/geoUtils.ts';
 import { calculateEdgeCost } from './costFunction.ts';
-import { getEdgeTrafficMultiplier } from '../services/trafficService.ts';
+import { getEdgeTrafficMultiplier, getTrafficColorHex } from '../services/trafficService.ts';
 
 export function reconstructRoute(
   graph: Graph,
@@ -21,6 +22,7 @@ export function reconstructRoute(
   if (pathNodeIds.length < 2) return null;
 
   const coordinates: [number, number][] = [];
+  const trafficSegments: RouteTrafficSegment[] = [];
   const instructions: TurnInstruction[] = [];
 
   let totalDistanceKm = 0;
@@ -36,6 +38,7 @@ export function reconstructRoute(
   let totalPrefCost = 0;
   let totalCost = 0;
 
+  let weightedTrafficMult = 0;
   let prevBearing: number | null = null;
   const isMotorized = prefs.travelMode === 'driving' || prefs.travelMode === 'transit';
   const trafficActive = prefs.trafficAware !== false && isMotorized;
@@ -67,16 +70,43 @@ export function reconstructRoute(
       let segBaseDuration = edge ? edge.travelTimeMin : (segDistance / 30) * 60;
       let segDuration = segBaseDuration;
 
+      let segTrafficSeverity: RouteTrafficSegment['severity'] = 'low';
+      let segTrafficMult = 1.05;
+
       if (prefs.travelMode === 'walking') {
         segBaseDuration = (segDistance / 4.5) * 60;
         segDuration = segBaseDuration;
+        weightedTrafficMult += segDistance * 1.0;
       } else if (prefs.travelMode === 'cycling') {
         segBaseDuration = (segDistance / 15) * 60;
         segDuration = segBaseDuration;
-      } else if (trafficActive && edge) {
+        weightedTrafficMult += segDistance * 1.05;
+      } else if (edge) {
         const traffic = getEdgeTrafficMultiplier(edge);
-        segDuration = segBaseDuration * traffic.multiplier;
+        segTrafficSeverity = traffic.severity;
+        segTrafficMult = traffic.multiplier;
+        weightedTrafficMult += segDistance * traffic.multiplier;
+        if (trafficActive) {
+          segDuration = segBaseDuration * traffic.multiplier;
+        }
+      } else {
+        weightedTrafficMult += segDistance * 1.1;
       }
+
+      const segCoords: [number, number][] =
+        edge?.coordinates && edge.coordinates.length >= 2
+          ? edge.coordinates
+          : [
+              [currentNode.lng, currentNode.lat],
+              [nextNode.lng, nextNode.lat],
+            ];
+      trafficSegments.push({
+        coordinates: segCoords,
+        severity: segTrafficSeverity,
+        colorHex: getTrafficColorHex(segTrafficSeverity),
+        multiplier: segTrafficMult,
+        streetName: edge?.name || nextNode.name,
+      });
 
       totalDistanceKm += segDistance;
       baseDurationMin += segBaseDuration;
@@ -154,12 +184,19 @@ export function reconstructRoute(
     }
   }
 
+  const avgMult = totalDistanceKm > 0 ? weightedTrafficMult / totalDistanceKm : 1.1;
+  const trafficLevel: RouteResult['trafficLevel'] =
+    avgMult >= 1.55 ? 'heavy' : avgMult >= 1.28 ? 'moderate' : 'low';
+
   let penaltyRatio = 0;
   if (prefs.avoidTolls && hasTolls) penaltyRatio += 0.25;
+  if (prefs.preferLessTraffic && trafficLevel === 'heavy') penaltyRatio += 0.18;
   if (prefs.profile === 'fewer_turns' && turnCount > 6) penaltyRatio += 0.15;
   if (prefs.profile === 'walking' && totalDistanceKm > 8) penaltyRatio += 0.1;
-  const matchScore = Math.max(72, Math.min(99, Math.round((1 - penaltyRatio) * 96)));
-  const trafficDelayMin = trafficActive ? Math.max(0, Number((totalDurationMin - baseDurationMin).toFixed(1))) : 0;
+  const matchScore = Math.max(70, Math.min(99, Math.round((1 - penaltyRatio) * 97)));
+  const trafficDelayMin = trafficActive
+    ? Math.max(0, Number((totalDurationMin - baseDurationMin).toFixed(1)))
+    : 0;
 
   return {
     id: `route-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -167,9 +204,11 @@ export function reconstructRoute(
     tagline,
     pathNodeIds,
     coordinates,
+    trafficSegments,
     totalDistanceKm: Number(totalDistanceKm.toFixed(2)),
     totalDurationMin: Number(totalDurationMin.toFixed(1)),
     trafficDelayMin,
+    trafficLevel,
     turnCount,
     intersectionCount: pathNodeIds.length,
     hasTolls,

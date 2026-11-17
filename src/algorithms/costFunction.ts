@@ -11,92 +11,128 @@ export interface EdgeCostResult {
   };
 }
 
-/**
- * Normalization baselines:
- * - Distance baseline: 1 km ~ 1.0 unit
- * - Travel time baseline: 2.5 minutes ~ 1.0 unit (assuming avg city speed ~ 25 km/h)
- * - Turn penalty baseline: 1 moderate turn ~ 0.5 unit
- * - Preference penalty: 0 to 1.0 unit
- */
 const DISTANCE_NORM = 1.0;
-const TIME_NORM = 2.5;
+const TIME_NORM = 3.2;
 
 /**
  * Calculates normalized non-negative edge cost according to user preference weights.
+ * Normalizes effective weights internally so tuning any slider shifts the route
+ * accurately relative to the other criteria.
  */
 export function calculateEdgeCost(
   edge: GraphEdge,
   prefs: RoutePreferences,
   edgePenaltyMultiplier: number = 1.0
 ): EdgeCostResult {
+  const weightSum = Math.max(
+    0.05,
+    prefs.distanceWeight + prefs.timeWeight + prefs.turnWeight + prefs.preferenceWeight
+  );
+  const wD = prefs.distanceWeight / weightSum;
+  const wT = prefs.timeWeight / weightSum;
+  const wR = prefs.turnWeight / weightSum;
+  const wP = prefs.preferenceWeight / weightSum;
+
   // 1. Normalized Distance component
   const normalizedDistance = edge.distanceKm / DISTANCE_NORM;
-  const distanceCost = prefs.distanceWeight * normalizedDistance;
+  const distanceCost = wD * normalizedDistance * 1.4;
 
-  // 2. Adjust travel time for mode and live Bengaluru traffic
+  // 2. Travel time adjusted for mode & live Bengaluru traffic
   let effectiveTimeMin = edge.travelTimeMin;
+  const isMotorized = prefs.travelMode === 'driving' || prefs.travelMode === 'transit';
+  const traffic = getEdgeTrafficMultiplier(edge);
+
   if (prefs.travelMode === 'walking') {
-    // Avg walking speed ~ 4.5 km/h -> 1 km is ~13.3 mins
     effectiveTimeMin = (edge.distanceKm / 4.5) * 60;
   } else if (prefs.travelMode === 'cycling') {
-    // Avg cycling speed ~ 15 km/h -> 1 km is 4 mins
     effectiveTimeMin = (edge.distanceKm / 15) * 60;
-  } else if (prefs.trafficAware !== false) {
-    const traffic = getEdgeTrafficMultiplier(edge);
+  } else if (prefs.trafficAware !== false && isMotorized) {
     effectiveTimeMin = edge.travelTimeMin * traffic.multiplier;
+    if (prefs.preferLessTraffic) {
+      // Amplify congested corridor delay when Less Traffic is active
+      effectiveTimeMin *= traffic.severity === 'severe' ? 1.55 : traffic.severity === 'heavy' ? 1.3 : 1.0;
+    }
   }
-  const normalizedTime = effectiveTimeMin / TIME_NORM;
-  const timeCost = prefs.timeWeight * normalizedTime;
 
-  // 3. Turn Penalty component
-  const turnCost = prefs.turnWeight * (edge.turnPenalty || 0.2);
+  const normalizedTime = effectiveTimeMin / TIME_NORM;
+  const timeCost = wT * normalizedTime * 1.4;
+
+  // 3. Turn & Intersection Complexity component (scaled for meaningful weight tuning)
+  const turnCost = wR * ((edge.turnPenalty || 0.2) * 5.2 + 0.08);
 
   // 4. Dynamic Preference Penalty based on toggles & mode
   let rawPreferencePenalty = edge.preferencePenalty || 0;
 
-  // Avoid tolls penalty
+  if (prefs.preferLessTraffic && isMotorized) {
+    if (traffic.severity === 'severe') {
+      rawPreferencePenalty += 6.5;
+    } else if (traffic.severity === 'heavy') {
+      rawPreferencePenalty += 3.8;
+    } else if (traffic.severity === 'moderate') {
+      rawPreferencePenalty += 1.5;
+    } else {
+      rawPreferencePenalty += 0.05;
+    }
+  }
+
   if (prefs.avoidTolls && edge.isToll) {
-    rawPreferencePenalty += 4.5; // Strong penalty to divert from tolls
+    rawPreferencePenalty += 18.0;
   }
 
-  // Avoid highways penalty
   if (prefs.avoidHighways && edge.roadType === 'highway') {
-    rawPreferencePenalty += 3.0;
+    rawPreferencePenalty += 5.5;
   }
 
-  // Prefer parks / scenic
   if (prefs.preferParks) {
     if (edge.roadType === 'scenic_park') {
-      rawPreferencePenalty -= 1.0; // Significant bonus
+      rawPreferencePenalty -= 1.4;
     } else {
-      rawPreferencePenalty += 0.4;
+      rawPreferencePenalty += 0.95;
     }
   }
 
-  // Cycling mode preference
   if (prefs.travelMode === 'cycling' || prefs.preferCyclePaths) {
-    // edge.cycleSuitability is 0 to 1 (1 is ideal bike path, 0 is dangerous expressway)
-    const cyclePenalty = (1 - edge.cycleSuitability) * 3.0;
+    const cyclePenalty = (1 - edge.cycleSuitability) * 3.4;
     rawPreferencePenalty += cyclePenalty;
     if (edge.roadType === 'highway') {
-      rawPreferencePenalty += 5.0; // Avoid high-speed highways when biking
+      rawPreferencePenalty += 6.0;
     }
   }
 
-  // Walking mode preference
   if (prefs.travelMode === 'walking' || prefs.preferPedestrian) {
-    const walkPenalty = (1 - edge.walkSuitability) * 3.5;
+    const walkPenalty = (1 - edge.walkSuitability) * 3.8;
     rawPreferencePenalty += walkPenalty;
     if (edge.roadType === 'highway') {
-      rawPreferencePenalty += 8.0;
+      rawPreferencePenalty += 8.5;
     }
   }
 
-  // Clamp preference penalty to non-negative impact relative to baseline
-  const normalizedPrefPenalty = Math.max(0, rawPreferencePenalty);
-  const preferenceCost = prefs.preferenceWeight * normalizedPrefPenalty;
+  // Give wP weight genuine leverage even when toggles are off by scoring road stress/type
+  if (
+    !prefs.preferLessTraffic &&
+    !prefs.avoidTolls &&
+    !prefs.avoidHighways &&
+    !prefs.preferParks &&
+    prefs.travelMode === 'driving'
+  ) {
+    const roadComfortPenalty =
+      edge.roadType === 'scenic_park'
+        ? 0.02
+        : traffic.severity === 'severe'
+        ? 4.2
+        : traffic.severity === 'heavy'
+        ? 2.2
+        : traffic.severity === 'moderate'
+        ? 0.75
+        : edge.roadType === 'local'
+        ? 0.45
+        : 0.12;
+    rawPreferencePenalty += roadComfortPenalty;
+  }
 
-  // Total cost must always remain strictly positive for Dijkstra & A*
+  const normalizedPrefPenalty = Math.max(0.02, rawPreferencePenalty);
+  const preferenceCost = wP * normalizedPrefPenalty * 1.9;
+
   const baseCost = distanceCost + timeCost + turnCost + preferenceCost;
   const totalCost = Math.max(0.001, baseCost * edgePenaltyMultiplier);
 
@@ -111,10 +147,10 @@ export function calculateEdgeCost(
   };
 }
 
-/**
- * Returns default preference weights for each profile.
- */
-export function getDefaultPreferences(profile: RoutePreferences['profile'], mode: RoutePreferences['travelMode'] = 'driving'): RoutePreferences {
+export function getDefaultPreferences(
+  profile: RoutePreferences['profile'],
+  mode: RoutePreferences['travelMode'] = 'driving'
+): RoutePreferences {
   const base: RoutePreferences = {
     profile,
     distanceWeight: 0.35,
@@ -126,6 +162,7 @@ export function getDefaultPreferences(profile: RoutePreferences['profile'], mode
     preferParks: false,
     preferCyclePaths: mode === 'cycling',
     preferPedestrian: mode === 'walking',
+    preferLessTraffic: false,
     travelMode: mode,
     trafficAware: true,
   };
@@ -134,44 +171,52 @@ export function getDefaultPreferences(profile: RoutePreferences['profile'], mode
     case 'fastest':
       return {
         ...base,
-        distanceWeight: 0.15,
-        timeWeight: 0.70,
-        turnWeight: 0.05,
-        preferenceWeight: 0.10,
-        avoidTolls: false,
+        distanceWeight: 0.12,
+        timeWeight: 0.76,
+        turnWeight: 0.06,
+        preferenceWeight: 0.06,
       };
     case 'shortest':
       return {
         ...base,
-        distanceWeight: 0.75,
-        timeWeight: 0.15,
+        distanceWeight: 0.84,
+        timeWeight: 0.06,
         turnWeight: 0.05,
         preferenceWeight: 0.05,
-        avoidTolls: false,
+      };
+    case 'less_traffic':
+      return {
+        ...base,
+        distanceWeight: 0.15,
+        timeWeight: 0.45,
+        turnWeight: 0.05,
+        preferenceWeight: 0.35,
+        preferLessTraffic: true,
+        trafficAware: true,
       };
     case 'balanced':
       return {
         ...base,
-        distanceWeight: 0.40,
-        timeWeight: 0.40,
-        turnWeight: 0.10,
-        preferenceWeight: 0.10,
+        distanceWeight: 0.35,
+        timeWeight: 0.4,
+        turnWeight: 0.1,
+        preferenceWeight: 0.15,
       };
     case 'fewer_turns':
       return {
         ...base,
-        distanceWeight: 0.25,
-        timeWeight: 0.25,
-        turnWeight: 0.45,
-        preferenceWeight: 0.05,
+        distanceWeight: 0.14,
+        timeWeight: 0.1,
+        turnWeight: 0.72,
+        preferenceWeight: 0.04,
       };
     case 'avoid_tolls':
       return {
         ...base,
-        distanceWeight: 0.30,
-        timeWeight: 0.30,
-        turnWeight: 0.10,
-        preferenceWeight: 0.30,
+        distanceWeight: 0.25,
+        timeWeight: 0.3,
+        turnWeight: 0.1,
+        preferenceWeight: 0.35,
         avoidTolls: true,
       };
     case 'walking':
@@ -179,9 +224,9 @@ export function getDefaultPreferences(profile: RoutePreferences['profile'], mode
         ...base,
         travelMode: 'walking',
         distanceWeight: 0.35,
-        timeWeight: 0.20,
+        timeWeight: 0.2,
         turnWeight: 0.05,
-        preferenceWeight: 0.40,
+        preferenceWeight: 0.4,
         preferPedestrian: true,
         preferParks: true,
       };
@@ -189,10 +234,10 @@ export function getDefaultPreferences(profile: RoutePreferences['profile'], mode
       return {
         ...base,
         travelMode: 'cycling',
-        distanceWeight: 0.30,
-        timeWeight: 0.30,
-        turnWeight: 0.10,
-        preferenceWeight: 0.30,
+        distanceWeight: 0.3,
+        timeWeight: 0.3,
+        turnWeight: 0.1,
+        preferenceWeight: 0.3,
         preferCyclePaths: true,
       };
     case 'custom':

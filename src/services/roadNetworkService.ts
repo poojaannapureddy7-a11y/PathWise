@@ -28,12 +28,26 @@ function buildSnappedGraph(
   const baseGraph = getRoadGraph();
   const graph = baseGraph.clone();
 
-  const sourceNearest = graph.findKNearestNodes({ lat: source.lat, lng: source.lng }, 2);
-  const destNearest = graph.findKNearestNodes({ lat: destination.lat, lng: destination.lng }, 2);
+  const sourceNearest = graph.findKNearestNodes({ lat: source.lat, lng: source.lng }, 3);
+  const destNearest = graph.findKNearestNodes({ lat: destination.lat, lng: destination.lng }, 3);
 
   if (sourceNearest.length === 0 || destNearest.length === 0) {
     throw new Error('Could not find road network connections for the selected locations in Bengaluru.');
   }
+
+  const pickSnapAnchors = (candidates: typeof sourceNearest) => {
+    const nonToll = candidates.filter(c => c.node.type !== 'toll_plaza');
+    const pool = nonToll.length > 0 ? nonToll : candidates;
+    const primary = pool[0];
+    // Only add a second anchor when the point is mid-block (> 0.65 km from primary node)
+    if (primary.distanceKm > 0.65 && pool.length > 1) {
+      return [primary, pool[1]];
+    }
+    return [primary];
+  };
+
+  const sourceAnchors = pickSnapAnchors(sourceNearest);
+  const destAnchors = pickSnapAnchors(destNearest);
 
   const tempSourceId = `user_src_${Date.now()}`;
   graph.addNode({
@@ -44,7 +58,7 @@ function buildSnappedGraph(
     type: 'landmark',
   });
 
-  for (const item of sourceNearest) {
+  for (const item of sourceAnchors) {
     const dist = Math.max(0.05, item.distanceKm);
     const speed = prefs.travelMode === 'walking' ? 4.5 : prefs.travelMode === 'cycling' ? 15 : 25;
     const time = (dist / speed) * 60;
@@ -57,7 +71,7 @@ function buildSnappedGraph(
         travelTimeMin: Number(time.toFixed(1)),
         roadType: 'local',
         speedLimitKmh: 30,
-        turnPenalty: 0.1,
+        turnPenalty: 0.05,
         isToll: false,
         tollFeeInr: 0,
         walkSuitability: 0.9,
@@ -81,7 +95,7 @@ function buildSnappedGraph(
     type: 'landmark',
   });
 
-  for (const item of destNearest) {
+  for (const item of destAnchors) {
     const dist = Math.max(0.05, item.distanceKm);
     const speed = prefs.travelMode === 'walking' ? 4.5 : prefs.travelMode === 'cycling' ? 15 : 25;
     const time = (dist / speed) * 60;
@@ -94,7 +108,7 @@ function buildSnappedGraph(
         travelTimeMin: Number(time.toFixed(1)),
         roadType: 'local',
         speedLimitKmh: 30,
-        turnPenalty: 0.1,
+        turnPenalty: 0.05,
         isToll: false,
         tollFeeInr: 0,
         walkSuitability: 0.9,
@@ -116,7 +130,7 @@ export function calculateRoutes(
   source: Place,
   destination: Place,
   prefs: RoutePreferences,
-  preferredAlgorithm: RoutingAlgorithmId = 'astar'
+  preferredAlgorithm: RoutingAlgorithmId = 'dijkstra'
 ): RouteResult[] {
   const { graph, tempSourceId, tempDestId } = buildSnappedGraph(source, destination, prefs);
   return generateAlternativeRoutes(graph, tempSourceId, tempDestId, prefs, preferredAlgorithm);

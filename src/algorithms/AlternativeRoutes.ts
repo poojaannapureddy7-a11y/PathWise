@@ -1,10 +1,9 @@
 import { Graph } from './Graph.ts';
-import { runAStar } from './AStar.ts';
 import { runDijkstra } from './Dijkstra.ts';
 import { runAlgorithm } from './algorithmBenchmark.ts';
 import { reconstructRoute } from './PathReconstruction.ts';
 import { getDefaultPreferences } from './costFunction.ts';
-import { RoutePreferences, RouteResult, RoutingAlgorithmId } from '../utils/types.ts';
+import { PreferenceProfile, RoutePreferences, RouteResult, RoutingAlgorithmId } from '../utils/types.ts';
 
 function calculatePathOverlap(path1: string[], path2: string[]): number {
   if (path1.length === 0 || path2.length === 0) return 0;
@@ -23,7 +22,7 @@ export function generateAlternativeRoutes(
   startNodeId: string,
   targetNodeId: string,
   userPrefs: RoutePreferences,
-  preferredAlgorithm: RoutingAlgorithmId = 'astar'
+  preferredAlgorithm: RoutingAlgorithmId = 'dijkstra'
 ): RouteResult[] {
   const routes: RouteResult[] = [];
 
@@ -35,12 +34,23 @@ export function generateAlternativeRoutes(
   }
 
   const primaryTitle =
-    userPrefs.profile === 'fastest' ? 'Fastest Route' :
-    userPrefs.profile === 'shortest' ? 'Shortest Route' :
-    userPrefs.profile === 'walking' ? 'Walking Friendly' :
-    userPrefs.profile === 'cycling' ? 'Cycling Priority' :
-    userPrefs.profile === 'avoid_tolls' ? 'Toll-Free Route' :
-    userPrefs.profile === 'fewer_turns' ? 'Fewer Turns Corridor' : 'Recommended Route';
+    userPrefs.preferLessTraffic || userPrefs.profile === 'less_traffic'
+      ? 'Less Traffic Corridor'
+      : userPrefs.profile === 'fastest'
+      ? 'Fastest Route'
+      : userPrefs.profile === 'shortest'
+      ? 'Shortest Route'
+      : userPrefs.profile === 'walking'
+      ? 'Walking Friendly'
+      : userPrefs.profile === 'cycling'
+      ? 'Cycling Priority'
+      : userPrefs.profile === 'avoid_tolls'
+      ? 'Toll-Free Route'
+      : userPrefs.profile === 'fewer_turns'
+      ? 'Fewer Turns Corridor'
+      : userPrefs.profile === 'custom'
+      ? 'Custom Weighted Route'
+      : 'Recommended Route';
 
   const primaryRoute = reconstructRoute(
     graph,
@@ -48,23 +58,27 @@ export function generateAlternativeRoutes(
     userPrefs,
     preferredAlgorithm,
     primaryTitle,
-    'Best balance of your active preferences'
+    userPrefs.preferLessTraffic
+      ? 'Diverts around high-congestion Bengaluru bottlenecks'
+      : 'Optimized from your live weight allocation'
   );
 
   if (primaryRoute) {
     routes.push(primaryRoute);
   }
 
-  // 2. Alternative Route via Edge Penalty (Plateau / KSP heuristic)
+  // 2. Alternative Route via Edge Penalty (Plateau / KSP diversion)
   const edgePenalties = new Map<string, number>();
   for (let i = 0; i < primaryResult.pathNodeIds.length - 1; i++) {
     const u = primaryResult.pathNodeIds[i];
     const v = primaryResult.pathNodeIds[i + 1];
-    edgePenalties.set(`${u}--${v}`, 2.2);
-    edgePenalties.set(`${v}--${u}`, 2.2);
+    edgePenalties.set(`${u}--${v}`, 2.4);
+    edgePenalties.set(`${v}--${u}`, 2.4);
   }
 
-  const altResult1 = runAStar(graph, startNodeId, targetNodeId, userPrefs, { edgePenalties });
+  const altResult1 = runAlgorithm(graph, preferredAlgorithm, startNodeId, targetNodeId, userPrefs, {
+    edgePenalties,
+  });
 
   if (
     altResult1.pathNodeIds.length >= 2 &&
@@ -74,20 +88,22 @@ export function generateAlternativeRoutes(
       graph,
       altResult1.pathNodeIds,
       userPrefs,
-      'astar',
+      preferredAlgorithm,
       'Alternative Corridor',
-      'Diversion avoiding primary congested segments'
+      'Secondary diversion avoiding primary segments'
     );
     if (altRoute1) {
       routes.push(altRoute1);
     }
   }
 
-  // 3. Alternative Route with complementary profile
-  const complementaryProfile =
-    userPrefs.profile === 'fastest' ? 'shortest' :
-    userPrefs.profile === 'shortest' ? 'fastest' :
-    userPrefs.avoidTolls ? 'fastest' : 'avoid_tolls';
+  // 3. Complementary profile corridor (always includes a Low-Traffic or Fastest/Toll-Free alternative)
+  const complementaryProfile: PreferenceProfile =
+    !userPrefs.preferLessTraffic && userPrefs.profile !== 'less_traffic'
+      ? 'less_traffic'
+      : userPrefs.avoidTolls
+      ? 'fastest'
+      : 'avoid_tolls';
 
   const compPrefs = getDefaultPreferences(complementaryProfile, userPrefs.travelMode);
   const compResult = runDijkstra(graph, startNodeId, targetNodeId, compPrefs);
@@ -99,9 +115,11 @@ export function generateAlternativeRoutes(
 
     if (!isDuplicate) {
       const compTitle =
-        complementaryProfile === 'shortest' ? 'Shortest Route' :
-        complementaryProfile === 'fastest' ? 'Fastest Highway Route' :
-        complementaryProfile === 'avoid_tolls' ? 'Toll-Free Route' : 'Balanced Route';
+        complementaryProfile === 'less_traffic'
+          ? 'Low-Traffic Bypass'
+          : complementaryProfile === 'fastest'
+          ? 'Fastest Highway Route'
+          : 'Toll-Free Route';
 
       const compRoute = reconstructRoute(
         graph,

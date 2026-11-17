@@ -1,19 +1,37 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   Map as GoogleMap,
   AdvancedMarker,
   ColorScheme,
   useMap,
+  useMapsLibrary,
   MapMouseEvent,
 } from '@vis.gl/react-google-maps';
-import { Place, RouteResult, GeoPoint } from '../utils/types.ts';
+import { RefreshCw } from 'lucide-react';
+import { Place, RouteResult, GeoPoint, TravelMode } from '../utils/types.ts';
 import { MapControls } from './MapControls.tsx';
 import { PlaceCard } from './PlaceCard.tsx';
 import { reverseGeocode } from '../services/geocodingService.ts';
 import { getBengaluruTrafficSummary } from '../services/trafficService.ts';
+import { BENGALURU_NODES } from '../data/sampleRoadNetwork.ts';
 
 // Central Bengaluru coordinates (LatLngLiteral)
 const BENGALURU_CENTER: google.maps.LatLngLiteral = { lat: 12.9716, lng: 77.5946 };
+
+const TRAFFIC_COLORS = {
+  GREEN: '#22C55E', // Clear / Normal flow
+  YELLOW: '#FACC15', // Moderate / Slow flow
+  RED: '#EF4444', // Heavy / Traffic jam
+};
+
+export interface LiveRouteTrafficStats {
+  greenPct: number;
+  yellowPct: number;
+  redPct: number;
+  liveDurationMin?: number;
+  liveDelayMin?: number;
+  sourceLabel: 'Google Live Traffic' | 'IST Corridor Telemetry';
+}
 
 interface MapViewProps {
   source: Place | null;
@@ -29,7 +47,13 @@ interface MapViewProps {
   onNavigateToPlace?: (place: Place) => void;
   showTraffic?: boolean;
   onToggleTraffic?: () => void;
+  travelMode?: TravelMode;
+  onTrafficRefresh?: () => void;
 }
+
+const NODE_LOOKUP: Record<string, { lat: number; lng: number }> = Object.fromEntries(
+  BENGALURU_NODES.map(n => [n.id, { lat: n.lat, lng: n.lng }])
+);
 
 const MapInstanceBridge: React.FC<{
   onMapReady: (map: google.maps.Map | null) => void;
@@ -41,13 +65,16 @@ const MapInstanceBridge: React.FC<{
   return null;
 };
 
-const TrafficLayerOverlay: React.FC<{ enabled: boolean }> = ({ enabled }) => {
+const TrafficLayerOverlay: React.FC<{ enabled: boolean; refreshTick: number }> = ({
+  enabled,
+  refreshTick,
+}) => {
   const map = useMap();
 
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps?.TrafficLayer) return;
 
-    const trafficLayer = new google.maps.TrafficLayer();
+    const trafficLayer = new google.maps.TrafficLayer({ autoRefresh: true });
     if (enabled) {
       trafficLayer.setMap(map);
     }
@@ -55,22 +82,85 @@ const TrafficLayerOverlay: React.FC<{ enabled: boolean }> = ({ enabled }) => {
     return () => {
       trafficLayer.setMap(null);
     };
-  }, [map, enabled]);
+  }, [map, enabled, refreshTick]);
 
   return null;
 };
 
+function computeFallbackStats(route: RouteResult): LiveRouteTrafficStats {
+  const segs = route.trafficSegments || [];
+  if (segs.length === 0) {
+    return {
+      greenPct: 100,
+      yellowPct: 0,
+      redPct: 0,
+      sourceLabel: 'IST Corridor Telemetry',
+    };
+  }
+  let g = 0;
+  let y = 0;
+  let r = 0;
+  for (const s of segs) {
+    if (s.severity === 'heavy' || s.severity === 'severe') r++;
+    else if (s.severity === 'moderate') y++;
+    else g++;
+  }
+  const total = Math.max(1, g + y + r);
+  const greenPct = Math.round((g / total) * 100);
+  const yellowPct = Math.round((y / total) * 100);
+  const redPct = Math.max(0, 100 - greenPct - yellowPct);
+  return {
+    greenPct,
+    yellowPct,
+    redPct,
+    liveDurationMin: route.totalDurationMin,
+    liveDelayMin: route.trafficDelayMin,
+    sourceLabel: 'IST Corridor Telemetry',
+  };
+}
+
+function toLatLngLiteral(pt: any): google.maps.LatLngLiteral {
+  const lat = typeof pt.lat === 'function' ? pt.lat() : pt.lat;
+  const lng = typeof pt.lng === 'function' ? pt.lng() : pt.lng;
+  return { lat, lng };
+}
+
 const RoutePolylinesOverlay: React.FC<{
+  source: Place | null;
+  destination: Place | null;
   routes: RouteResult[];
   selectedRouteIndex: number;
   is3D: boolean;
-}> = ({ routes, selectedRouteIndex, is3D }) => {
+  showTraffic: boolean;
+  travelMode: TravelMode;
+  refreshTick: number;
+  onLiveTrafficStats: (stats: LiveRouteTrafficStats | null) => void;
+}> = ({
+  source,
+  destination,
+  routes,
+  selectedRouteIndex,
+  is3D,
+  showTraffic,
+  travelMode,
+  refreshTick,
+  onLiveTrafficStats,
+}) => {
   const map = useMap();
+  const routesLib = useMapsLibrary('routes');
+  const activeLinesRef = useRef<google.maps.Polyline[]>([]);
 
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps?.Polyline) return;
 
-    const createdPolylines: google.maps.Polyline[] = [];
+    let cancelled = false;
+
+    const clearAll = () => {
+      activeLinesRef.current.forEach(line => line.setMap(null));
+      activeLinesRef.current = [];
+    };
+
+    clearAll();
 
     // 1. Alternative Routes (dashed slate)
     routes.forEach((r, idx) => {
@@ -86,7 +176,7 @@ const RoutePolylinesOverlay: React.FC<{
             {
               icon: {
                 path: 'M 0,-1 0,1',
-                strokeOpacity: 0.75,
+                strokeOpacity: 0.7,
                 strokeColor: '#94A3B8',
                 scale: 3,
               },
@@ -97,57 +187,245 @@ const RoutePolylinesOverlay: React.FC<{
           zIndex: 10,
           map,
         });
-        createdPolylines.push(altLine);
+        activeLinesRef.current.push(altLine);
       }
     });
 
-    // 2. Active Selected Route (glow + casing + neon cyan core)
     const selectedRoute = routes[selectedRouteIndex];
-    if (selectedRoute && selectedRoute.coordinates.length > 1) {
-      const path = selectedRoute.coordinates.map(([lng, lat]) => ({ lat, lng }));
+    if (!selectedRoute || selectedRoute.coordinates.length < 2) {
+      onLiveTrafficStats(null);
+      return () => {
+        cancelled = true;
+        clearAll();
+      };
+    }
 
-      const glowLine = new google.maps.Polyline({
-        path,
-        geodesic: true,
-        strokeColor: '#0284c7',
-        strokeOpacity: 0.35,
-        strokeWeight: 12,
-        zIndex: 20,
-        map,
-      });
+    const basePath = selectedRoute.coordinates.map(([lng, lat]) => ({ lat, lng }));
 
-      const casingLine = new google.maps.Polyline({
-        path,
-        geodesic: true,
-        strokeColor: '#0369a1',
-        strokeOpacity: 0.85,
-        strokeWeight: 7,
-        zIndex: 21,
-        map,
-      });
+    const drawFallbackSelectedRoute = () => {
+      const created: google.maps.Polyline[] = [];
+      if (showTraffic && selectedRoute.trafficSegments && selectedRoute.trafficSegments.length > 0) {
+        // Dark contrast casing for crisp Green/Yellow/Red visibility on Dark Map
+        created.push(
+          new google.maps.Polyline({
+            path: basePath,
+            geodesic: true,
+            strokeColor: '#020617',
+            strokeOpacity: 0.92,
+            strokeWeight: 9,
+            zIndex: 20,
+            map,
+          })
+        );
 
-      const coreLine = new google.maps.Polyline({
-        path,
-        geodesic: true,
-        strokeColor: '#22d3ee',
-        strokeOpacity: 1.0,
-        strokeWeight: 4,
-        zIndex: 22,
-        map,
-      });
+        for (const seg of selectedRoute.trafficSegments) {
+          if (seg.coordinates.length < 2) continue;
+          created.push(
+            new google.maps.Polyline({
+              path: seg.coordinates.map(([lng, lat]) => ({ lat, lng })),
+              geodesic: true,
+              strokeColor: seg.colorHex,
+              strokeOpacity: 0.98,
+              strokeWeight: 5,
+              zIndex: 22,
+              map,
+            })
+          );
+        }
+        onLiveTrafficStats(computeFallbackStats(selectedRoute));
+      } else {
+        // Traffic overlay disabled -> standard electric cyan route line
+        created.push(
+          new google.maps.Polyline({
+            path: basePath,
+            geodesic: true,
+            strokeColor: '#0284c7',
+            strokeOpacity: 0.35,
+            strokeWeight: 12,
+            zIndex: 20,
+            map,
+          }),
+          new google.maps.Polyline({
+            path: basePath,
+            geodesic: true,
+            strokeColor: '#0369a1',
+            strokeOpacity: 0.85,
+            strokeWeight: 7,
+            zIndex: 21,
+            map,
+          }),
+          new google.maps.Polyline({
+            path: basePath,
+            geodesic: true,
+            strokeColor: '#22d3ee',
+            strokeOpacity: 1.0,
+            strokeWeight: 4,
+            zIndex: 22,
+            map,
+          })
+        );
+        onLiveTrafficStats(null);
+      }
+      return created;
+    };
 
-      createdPolylines.push(glowLine, casingLine, coreLine);
+    const fallbackLines = drawFallbackSelectedRoute();
+    activeLinesRef.current.push(...fallbackLines);
 
-      const bounds = new google.maps.LatLngBounds();
-      path.forEach(pt => bounds.extend(pt));
-      map.fitBounds(bounds, { top: 80, bottom: 80, left: 450, right: 90 });
-      map.setTilt(is3D ? 45 : 0);
+    const bounds = new google.maps.LatLngBounds();
+    basePath.forEach(pt => bounds.extend(pt));
+    map.fitBounds(bounds, { top: 80, bottom: 80, left: 450, right: 90 });
+    map.setTilt(is3D ? 45 : 0);
+
+    // 2. Upgrade to Google Maps Real-Time Street-Snapped Traffic Polylines (Green/Yellow/Red)
+    const isMotorized = travelMode === 'driving' || travelMode === 'transit';
+    if (
+      showTraffic &&
+      isMotorized &&
+      source &&
+      destination &&
+      routesLib &&
+      typeof routesLib.Route?.computeRoutes === 'function'
+    ) {
+      // Sample up to 6 key DSA corridor junctions as via waypoints so Google snaps along the chosen corridor
+      const graphNodesOnly = selectedRoute.pathNodeIds
+        .map(id => NODE_LOOKUP[id])
+        .filter((pt): pt is { lat: number; lng: number } => Boolean(pt));
+
+      const sampledIntermediates: google.maps.routes.Waypoint[] = [];
+      if (graphNodesOnly.length > 0) {
+        const maxVia = 6;
+        const step = Math.max(1, Math.ceil(graphNodesOnly.length / maxVia));
+        for (let i = 0; i < graphNodesOnly.length && sampledIntermediates.length < maxVia; i += step) {
+          sampledIntermediates.push({
+            location: graphNodesOnly[i],
+            via: true,
+          });
+        }
+      }
+
+      const request: google.maps.routes.ComputeRoutesRequest = {
+        origin: { lat: source.lat, lng: source.lng },
+        destination: { lat: destination.lat, lng: destination.lng },
+        intermediates: sampledIntermediates,
+        travelMode: routesLib.TravelMode.DRIVING,
+        routingPreference: 'TRAFFIC_AWARE_OPTIMAL',
+        extraComputations: ['TRAFFIC_ON_POLYLINE'],
+        fields: ['path', 'speedPaths', 'durationMillis', 'staticDurationMillis', 'distanceMeters'],
+        internalUsageAttributionIds: ['gmp_mcp_codeassist_v1_aistudio'],
+      };
+
+      routesLib.Route.computeRoutes(request)
+        .then(response => {
+          if (cancelled) return;
+          const liveRoute = response.routes?.[0];
+          const speedPaths = liveRoute?.speedPaths;
+          if (!liveRoute || !speedPaths || speedPaths.length === 0) return;
+
+          // Replace fallback lines with real-time Google street-level Green/Yellow/Red polylines
+          fallbackLines.forEach(line => line.setMap(null));
+          activeLinesRef.current = activeLinesRef.current.filter(l => !fallbackLines.includes(l));
+
+          const fullPath = (liveRoute.path || []).map(toLatLngLiteral);
+          const liveCreated: google.maps.Polyline[] = [];
+
+          if (fullPath.length > 1) {
+            liveCreated.push(
+              new google.maps.Polyline({
+                path: fullPath,
+                geodesic: true,
+                strokeColor: '#020617',
+                strokeOpacity: 0.94,
+                strokeWeight: 9,
+                zIndex: 20,
+                map,
+              })
+            );
+          }
+
+          let normalPts = 0;
+          let slowPts = 0;
+          let jamPts = 0;
+
+          for (const sp of speedPaths) {
+            if (!sp.path || sp.path.length < 2) continue;
+            const segPath = sp.path.map(toLatLngLiteral);
+            let strokeColor = TRAFFIC_COLORS.GREEN;
+            if (sp.speed === 'TRAFFIC_JAM') {
+              strokeColor = TRAFFIC_COLORS.RED;
+              jamPts += segPath.length;
+            } else if (sp.speed === 'SLOW') {
+              strokeColor = TRAFFIC_COLORS.YELLOW;
+              slowPts += segPath.length;
+            } else {
+              normalPts += segPath.length;
+            }
+
+            liveCreated.push(
+              new google.maps.Polyline({
+                path: segPath,
+                geodesic: true,
+                strokeColor,
+                strokeOpacity: 1.0,
+                strokeWeight: 5.5,
+                zIndex: 23,
+                map,
+              })
+            );
+          }
+
+          activeLinesRef.current.push(...liveCreated);
+
+          const totalPts = Math.max(1, normalPts + slowPts + jamPts);
+          const greenPct = Math.round((normalPts / totalPts) * 100);
+          const yellowPct = Math.round((slowPts / totalPts) * 100);
+          const redPct = Math.max(0, 100 - greenPct - yellowPct);
+
+          const durMs = liveRoute.durationMillis ?? 0;
+          const staticMs = liveRoute.staticDurationMillis ?? durMs;
+          const liveDurationMin = durMs > 0 ? Number((durMs / 60000).toFixed(0)) : undefined;
+          const liveDelayMin =
+            durMs > staticMs ? Number(((durMs - staticMs) / 60000).toFixed(0)) : 0;
+
+          onLiveTrafficStats({
+            greenPct,
+            yellowPct,
+            redPct,
+            liveDurationMin,
+            liveDelayMin,
+            sourceLabel: 'Google Live Traffic',
+          });
+        })
+        .catch(err => {
+          const msg = String(err || '');
+          if (
+            msg.includes('RESOURCE_EXHAUSTED') ||
+            msg.includes('OVER_QUERY_LIMIT') ||
+            msg.includes('QuotaExceeded')
+          ) {
+            window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+          }
+          // Keep IST corridor Green/Yellow/Red polylines active as fallback
+        });
     }
 
     return () => {
-      createdPolylines.forEach(line => line.setMap(null));
+      cancelled = true;
+      clearAll();
     };
-  }, [map, routes, selectedRouteIndex, is3D]);
+  }, [
+    map,
+    routesLib,
+    source,
+    destination,
+    routes,
+    selectedRouteIndex,
+    is3D,
+    showTraffic,
+    travelMode,
+    refreshTick,
+    onLiveTrafficStats,
+  ]);
 
   return null;
 };
@@ -184,6 +462,8 @@ export const MapView: React.FC<MapViewProps> = ({
   onNavigateToPlace,
   showTraffic: controlledTraffic,
   onToggleTraffic,
+  travelMode = 'driving',
+  onTrafficRefresh,
 }) => {
   const [mapInstance, setMapInstance] = useState<google.maps.Map | null>(null);
   const [internalTraffic, setInternalTraffic] = useState(true);
@@ -194,8 +474,25 @@ export const MapView: React.FC<MapViewProps> = ({
   const [activePlace, setActivePlace] = useState<Place | null>(null);
   const [tempClickPoint, setTempClickPoint] = useState<GeoPoint | null>(null);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [liveRouteStats, setLiveRouteStats] = useState<LiveRouteTrafficStats | null>(null);
+
+  // Auto-refresh real-time traffic every 60 seconds
+  useEffect(() => {
+    if (!showTraffic) return;
+    const timer = setInterval(() => {
+      setRefreshTick(t => t + 1);
+      onTrafficRefresh?.();
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [showTraffic, onTrafficRefresh]);
 
   const trafficSummary = getBengaluruTrafficSummary();
+
+  const handleManualTrafficRefresh = () => {
+    setRefreshTick(t => t + 1);
+    onTrafficRefresh?.();
+  };
 
   const handleToggleTraffic = () => {
     if (onToggleTraffic) {
@@ -315,11 +612,17 @@ export const MapView: React.FC<MapViewProps> = ({
         onClick={handleMapClick}
       >
         <MapInstanceBridge onMapReady={setMapInstance} />
-        <TrafficLayerOverlay enabled={showTraffic} />
+        <TrafficLayerOverlay enabled={showTraffic} refreshTick={refreshTick} />
         <RoutePolylinesOverlay
+          source={source}
+          destination={destination}
           routes={routes}
           selectedRouteIndex={selectedRouteIndex}
           is3D={is3D}
+          showTraffic={showTraffic}
+          travelMode={travelMode}
+          refreshTick={refreshTick}
+          onLiveTrafficStats={setLiveRouteStats}
         />
 
         {/* Source Draggable Marker */}
@@ -407,21 +710,49 @@ export const MapView: React.FC<MapViewProps> = ({
         )}
       </GoogleMap>
 
-      {/* Bengaluru Live Traffic Legend Overlay (top right left of controls) */}
+      {/* Bengaluru Real-Time Traffic Legend Overlay */}
       {showTraffic && (
-        <div className="absolute right-20 top-4 z-20 glass-panel rounded-xl px-3 py-2 text-[10px] text-slate-300 flex items-center gap-3 pointer-events-auto shadow-lg border border-white/10">
-          <span className="font-semibold text-white">Bengaluru Traffic</span>
-          <div className="flex items-center gap-2 font-mono">
-            <span className="flex items-center gap-1">
-              <span className="w-2.5 h-1 rounded-full bg-emerald-400" /> Fast
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2.5 h-1 rounded-full bg-amber-400" /> Slow
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2.5 h-1 rounded-full bg-red-500" /> Heavy ({trafficSummary.heavyCorridors} zones)
+        <div className="absolute right-20 top-4 z-20 glass-panel rounded-xl px-3.5 py-2 text-[10px] text-slate-200 flex flex-wrap items-center gap-3 pointer-events-auto shadow-xl border border-white/10">
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="font-semibold text-white">Live Traffic</span>
+            <span className="font-mono text-cyan-300 text-[9px] px-1.5 py-0.5 rounded bg-slate-900/70 border border-white/10">
+              {trafficSummary.istTimeLabel} · {trafficSummary.periodLabel}
             </span>
           </div>
+
+          <div className="flex items-center gap-2.5 font-mono">
+            <span className="flex items-center gap-1 text-emerald-300">
+              <span className="w-3 h-1.5 rounded-full bg-[#22C55E]" />
+              Green {liveRouteStats ? `${liveRouteStats.greenPct}%` : `${trafficSummary.greenCorridors}`}
+            </span>
+            <span className="flex items-center gap-1 text-yellow-300">
+              <span className="w-3 h-1.5 rounded-full bg-[#FACC15]" />
+              Yellow {liveRouteStats ? `${liveRouteStats.yellowPct}%` : `${trafficSummary.yellowCorridors}`}
+            </span>
+            <span className="flex items-center gap-1 text-red-300">
+              <span className="w-3 h-1.5 rounded-full bg-[#EF4444]" />
+              Red {liveRouteStats ? `${liveRouteStats.redPct}%` : `${trafficSummary.redCorridors}`}
+            </span>
+          </div>
+
+          {liveRouteStats?.sourceLabel === 'Google Live Traffic' &&
+            liveRouteStats.liveDurationMin !== undefined && (
+              <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-300">
+                Live ETA: {liveRouteStats.liveDurationMin}m
+                {(liveRouteStats.liveDelayMin || 0) > 0
+                  ? ` (+${liveRouteStats.liveDelayMin}m)`
+                  : ' (Clear)'}
+              </span>
+            )}
+
+          <button
+            onClick={handleManualTrafficRefresh}
+            title="Refresh real-time Bengaluru traffic now"
+            className="p-1 rounded-lg bg-slate-900/70 hover:bg-slate-800 border border-white/10 text-cyan-300 hover:text-white transition-colors"
+          >
+            <RefreshCw className="w-3 h-3" />
+          </button>
         </div>
       )}
 

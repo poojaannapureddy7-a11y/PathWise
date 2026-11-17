@@ -1,7 +1,7 @@
 import { Graph } from './Graph.ts';
 import { MinHeap } from './MinHeap.ts';
 import { calculateEdgeCost } from './costFunction.ts';
-import { calculateHeuristic } from './AStar.ts';
+import { haversineDistanceKm } from '../utils/geoUtils.ts';
 import { RoutePreferences, VisualizerStep } from '../utils/types.ts';
 
 export interface GreedyBFSResult {
@@ -14,6 +14,24 @@ export interface GreedyBFSResult {
     executionTimeMs: number;
   };
   steps?: VisualizerStep[];
+}
+
+function calculateStraightLineHeuristic(
+  nodeId: string,
+  targetNodeId: string,
+  graph: Graph,
+  prefs: RoutePreferences
+): number {
+  const node = graph.getNode(nodeId);
+  const target = graph.getNode(targetNodeId);
+  if (!node || !target) return 0;
+
+  const straightLineKm = haversineDistanceKm(
+    { lat: node.lat, lng: node.lng },
+    { lat: target.lat, lng: target.lng }
+  );
+
+  return straightLineKm * Math.max(0.1, prefs.distanceWeight);
 }
 
 export function runGreedyBFS(
@@ -41,7 +59,7 @@ export function runGreedyBFS(
     parents.set(node.id, null);
   }
 
-  const h0 = calculateHeuristic(startNodeId, targetNodeId, graph, prefs);
+  const h0 = calculateStraightLineHeuristic(startNodeId, targetNodeId, graph, prefs);
   gScore.set(startNodeId, 0);
   openSet.insert({ id: startNodeId, priority: h0 });
 
@@ -123,7 +141,7 @@ export function runGreedyBFS(
 
       parents.set(v, u);
       gScore.set(v, tentativeG);
-      const h = calculateHeuristic(v, targetNodeId, graph, prefs);
+      const h = calculateStraightLineHeuristic(v, targetNodeId, graph, prefs);
       openSet.insert({ id: v, priority: h });
 
       if (options.recordSteps) {

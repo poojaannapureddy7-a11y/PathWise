@@ -1,7 +1,5 @@
 import { Graph } from './Graph.ts';
-import { runAStar } from './AStar.ts';
 import { runDijkstra } from './Dijkstra.ts';
-import { runBidirectionalAStar } from './BidirectionalAStar.ts';
 import { runBellmanFord } from './BellmanFord.ts';
 import { runGreedyBFS } from './GreedyBFS.ts';
 import { reconstructRoute } from './PathReconstruction.ts';
@@ -38,24 +36,6 @@ export function runAlgorithm(
   } = {}
 ): UnifiedAlgorithmResult {
   switch (algorithmId) {
-    case 'dijkstra': {
-      const res = runDijkstra(graph, startNodeId, targetNodeId, prefs, options);
-      return {
-        pathNodeIds: res.pathNodeIds,
-        totalCost: res.totalCost,
-        metrics: res.metrics,
-        steps: res.steps,
-      };
-    }
-    case 'bidirectional_astar': {
-      const res = runBidirectionalAStar(graph, startNodeId, targetNodeId, prefs, options);
-      return {
-        pathNodeIds: res.pathNodeIds,
-        totalCost: res.totalCost,
-        metrics: res.metrics,
-        steps: res.steps,
-      };
-    }
     case 'bellman_ford': {
       const res = runBellmanFord(graph, startNodeId, targetNodeId, prefs, options);
       return {
@@ -79,9 +59,9 @@ export function runAlgorithm(
         steps: res.steps,
       };
     }
-    case 'astar':
+    case 'dijkstra':
     default: {
-      const res = runAStar(graph, startNodeId, targetNodeId, prefs, options);
+      const res = runDijkstra(graph, startNodeId, targetNodeId, prefs, options);
       return {
         pathNodeIds: res.pathNodeIds,
         totalCost: res.totalCost,
@@ -138,27 +118,19 @@ export function benchmarkAllAlgorithms(
   targetNodeId: string,
   prefs: RoutePreferences
 ): AlgorithmBenchmark[] {
-  const ids: RoutingAlgorithmId[] = [
-    'astar',
-    'bidirectional_astar',
-    'dijkstra',
-    'bellman_ford',
-    'greedy_bfs',
-  ];
+  const ids: RoutingAlgorithmId[] = ['dijkstra', 'bellman_ford', 'greedy_bfs'];
   return ids.map(id => benchmarkSingleAlgorithm(graph, id, startNodeId, targetNodeId, prefs));
 }
 
 function scoreAlgorithmForWinner(b: AlgorithmBenchmark, optimalCost: number): number {
   if (!b.found) return -10000;
   let score = 0;
-  // Optimal path correctness matters most
   if (b.optimalGuarantee || Math.abs(b.totalCost - optimalCost) <= 0.05) {
     score += 100;
   } else {
     const costPenalty = Math.max(0, b.totalCost - optimalCost) * 15;
     score += Math.max(0, 60 - costPenalty);
   }
-  // Reward visiting fewer nodes & exploring fewer edges
   score -= b.nodesVisited * 0.9;
   score -= b.edgesExplored * 0.25;
   score -= b.executionTimeMs * 8;

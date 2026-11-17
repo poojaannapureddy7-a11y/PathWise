@@ -19,9 +19,7 @@ export interface Place {
 export type TravelMode = 'driving' | 'cycling' | 'walking' | 'transit';
 
 export type RoutingAlgorithmId =
-  | 'astar'
   | 'dijkstra'
-  | 'bidirectional_astar'
   | 'bellman_ford'
   | 'greedy_bfs';
 
@@ -38,17 +36,6 @@ export interface AlgorithmInfo {
 }
 
 export const ALGORITHM_CATALOG: Record<RoutingAlgorithmId, AlgorithmInfo> = {
-  astar: {
-    id: 'astar',
-    name: 'A* Search',
-    shortName: 'A*',
-    timeComplexity: 'O((V + E) log V) / O(b^d)',
-    spaceComplexity: 'O(V)',
-    optimal: true,
-    usesHeuristic: true,
-    category: 'Informed Heuristic Search',
-    summary: 'Uses admissible Haversine distance heuristic h(n) to prune search toward destination while guaranteeing optimal cost.',
-  },
   dijkstra: {
     id: 'dijkstra',
     name: "Dijkstra's Algorithm",
@@ -59,17 +46,6 @@ export const ALGORITHM_CATALOG: Record<RoutingAlgorithmId, AlgorithmInfo> = {
     usesHeuristic: false,
     category: 'Uniform-Cost Greedy Search',
     summary: 'Expands lowest cumulative cost vertices radially from source using custom Binary Min-Heap; guaranteed optimal.',
-  },
-  bidirectional_astar: {
-    id: 'bidirectional_astar',
-    name: 'Bidirectional A*',
-    shortName: 'Bi-A*',
-    timeComplexity: 'O(b^(d/2))',
-    spaceComplexity: 'O(V)',
-    optimal: true,
-    usesHeuristic: true,
-    category: 'Meet-in-the-Middle Heuristic',
-    summary: 'Searches simultaneously from origin and destination, drastically cutting explored vertices on large urban graphs.',
   },
   bellman_ford: {
     id: 'bellman_ford',
@@ -99,6 +75,7 @@ export type PreferenceProfile =
   | 'fastest'
   | 'shortest'
   | 'balanced'
+  | 'less_traffic'
   | 'walking'
   | 'cycling'
   | 'avoid_tolls'
@@ -116,6 +93,7 @@ export interface RoutePreferences {
   preferParks: boolean;
   preferCyclePaths: boolean;
   preferPedestrian: boolean;
+  preferLessTraffic?: boolean;
   travelMode: TravelMode;
   trafficAware?: boolean;
 }
@@ -156,15 +134,25 @@ export interface TurnInstruction {
   lng: number;
 }
 
+export interface RouteTrafficSegment {
+  coordinates: [number, number][]; // [lng, lat]
+  severity: 'low' | 'moderate' | 'heavy' | 'severe';
+  colorHex: string;
+  multiplier: number;
+  streetName: string;
+}
+
 export interface RouteResult {
   id: string;
   title: string;
   tagline: string;
   pathNodeIds: string[];
   coordinates: [number, number][]; // [lng, lat]
+  trafficSegments?: RouteTrafficSegment[];
   totalDistanceKm: number;
   totalDurationMin: number;
   trafficDelayMin?: number;
+  trafficLevel?: 'low' | 'moderate' | 'heavy';
   turnCount: number;
   intersectionCount: number;
   hasTolls: boolean;

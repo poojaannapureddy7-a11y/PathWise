@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   AlgorithmComparisonReport,
   Place,
@@ -34,7 +34,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [preferences, setPreferences] = useState<RoutePreferences>(
     getDefaultPreferences('balanced', 'driving')
   );
-  const [preferredAlgorithm, setPreferredAlgorithm] = useState<RoutingAlgorithmId>('astar');
+  const [preferredAlgorithm, setPreferredAlgorithm] = useState<RoutingAlgorithmId>('dijkstra');
   const [routes, setRoutes] = useState<RouteResult[]>([]);
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const [isCalculating, setIsCalculating] = useState(false);
@@ -42,16 +42,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const [showTraffic, setShowTraffic] = useState(true);
+  const [trafficTick, setTrafficTick] = useState(0);
   const [isCompareOpen, setIsCompareOpen] = useState(false);
-  const [compareAlgoA, setCompareAlgoA] = useState<RoutingAlgorithmId>('astar');
-  const [compareAlgoB, setCompareAlgoB] = useState<RoutingAlgorithmId>('dijkstra');
+  const [compareAlgoA, setCompareAlgoA] = useState<RoutingAlgorithmId>('dijkstra');
+  const [compareAlgoB, setCompareAlgoB] = useState<RoutingAlgorithmId>('bellman_ford');
 
   useEffect(() => {
     if (!source && !destination) {
       const defaultSrc =
         BENGALURU_PLACES.find(p => p.id === 'vidhana-soudha') || BENGALURU_PLACES[0];
       const defaultDest =
-        BENGALURU_PLACES.find(p => p.id === 'ub-city') || BENGALURU_PLACES[1];
+        BENGALURU_PLACES.find(p => p.id === 'electronic-city') || BENGALURU_PLACES[1];
       onSourceChange(defaultSrc);
       onDestinationChange(defaultDest);
 
@@ -70,6 +71,27 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   }, []);
 
+  const runLiveCalculation = (src: Place, dst: Place, prefs: RoutePreferences, algo: RoutingAlgorithmId) => {
+    try {
+      const computed = calculateRoutes(src, dst, prefs, algo);
+      if (computed.length === 0) {
+        setError(
+          'No valid road route found between the selected locations. Try selecting nearby major roads.'
+        );
+        setRoutes([]);
+      } else {
+        setError(null);
+        setRoutes(computed);
+        setSelectedRouteIndex(0);
+      }
+    } catch (err: any) {
+      console.error('Routing calculation error:', err);
+      setError(
+        err.message || 'Route calculation failed. Please try a different location in Bengaluru.'
+      );
+    }
+  };
+
   const handleCalculateRoute = () => {
     if (!source || !destination) {
       setError('Please choose both start location and destination.');
@@ -78,41 +100,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
     setIsCalculating(true);
     setError(null);
-
-    setTimeout(() => {
-      try {
-        const computed = calculateRoutes(source, destination, preferences, preferredAlgorithm);
-        if (computed.length === 0) {
-          setError(
-            'No valid road route found between the selected locations. Try selecting nearby major roads.'
-          );
-          setRoutes([]);
-        } else {
-          setRoutes(computed);
-          setSelectedRouteIndex(0);
-        }
-      } catch (err: any) {
-        console.error('Routing calculation error:', err);
-        setError(
-          err.message || 'Route calculation failed. Please try a different location in Bengaluru.'
-        );
-      } finally {
-        setIsCalculating(false);
-      }
-    }, 60);
+    runLiveCalculation(source, destination, preferences, preferredAlgorithm);
+    setIsCalculating(false);
   };
 
+  // Recompute immediately whenever weights, traffic preferences, algorithm, endpoints, or live traffic ticks change
   useEffect(() => {
-    if (source && destination && routes.length > 0) {
-      handleCalculateRoute();
+    if (source && destination) {
+      runLiveCalculation(source, destination, preferences, preferredAlgorithm);
     }
-  }, [preferences, preferredAlgorithm]);
+  }, [preferences, preferredAlgorithm, source, destination, trafficTick]);
 
   const handleToggleTraffic = () => {
     const next = !showTraffic;
     setShowTraffic(next);
     setPreferences(prev => ({ ...prev, trafficAware: next }));
   };
+
+  const handleTrafficRefresh = useCallback(() => {
+    setTrafficTick(t => t + 1);
+  }, []);
 
   const comparisonReport: AlgorithmComparisonReport | null = useMemo(() => {
     if (!isCompareOpen || !source || !destination) return null;
@@ -150,7 +157,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#07111F]">
-      {/* Google Maps Platform View with Live Bengaluru Traffic */}
       <MapView
         source={source}
         destination={destination}
@@ -162,9 +168,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
         onSetPickMode={setPickMode}
         showTraffic={showTraffic}
         onToggleTraffic={handleToggleTraffic}
+        travelMode={preferences.travelMode}
+        onTrafficRefresh={handleTrafficRefresh}
       />
 
-      {/* Floating Route Search & Results Panel */}
       <SearchPanel
         source={source}
         destination={destination}
@@ -188,7 +195,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
         onClearError={() => setError(null)}
       />
 
-      {/* Algorithm Time Complexity & Performance Comparison Modal */}
       <AlgorithmComparisonModal
         isOpen={isCompareOpen}
         onClose={() => setIsCompareOpen(false)}

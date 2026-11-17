@@ -46,13 +46,7 @@ const VIS_NODES: VisNode[] = [
   { id: 'node_trinity_circle', name: 'Trinity Circle', x: 940, y: 270, type: 'junction' },
 ];
 
-const ALL_ALGO_IDS: RoutingAlgorithmId[] = [
-  'astar',
-  'dijkstra',
-  'bidirectional_astar',
-  'bellman_ford',
-  'greedy_bfs',
-];
+const ALL_ALGO_IDS: RoutingAlgorithmId[] = ['dijkstra', 'bellman_ford', 'greedy_bfs'];
 
 function buildVisualizerSubgraph(): Graph {
   const graph = new Graph();
@@ -70,8 +64,8 @@ function buildVisualizerSubgraph(): Graph {
 }
 
 export const DSAVisualizer: React.FC = () => {
-  const [algorithm, setAlgorithm] = useState<RoutingAlgorithmId>('astar');
-  const [compareAlgoB, setCompareAlgoB] = useState<RoutingAlgorithmId>('dijkstra');
+  const [algorithm, setAlgorithm] = useState<RoutingAlgorithmId>('dijkstra');
+  const [compareAlgoB, setCompareAlgoB] = useState<RoutingAlgorithmId>('bellman_ford');
   const [startNodeId, setStartNodeId] = useState('node_majestic_interchange');
   const [targetNodeId, setTargetNodeId] = useState('node_trinity_circle');
   const [steps, setSteps] = useState<VisualizerStep[]>([]);
@@ -170,7 +164,6 @@ export const DSAVisualizer: React.FC = () => {
 
   return (
     <div className="w-full h-full p-6 pl-20 overflow-y-auto bg-[#07111F] text-slate-100 flex flex-col gap-6">
-      {/* Top Header */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-white/10">
         <div>
           <div className="flex items-center gap-2">
@@ -185,11 +178,10 @@ export const DSAVisualizer: React.FC = () => {
             Graph Algorithm Visualizer & Time Complexity Comparator
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Step through 5 manual graph algorithms on the Bengaluru Central Subgraph and compare any pair head-to-head.
+            Step through Dijkstra, Bellman-Ford, and Greedy Best-First Search on the Bengaluru Central Subgraph and compare any pair head-to-head.
           </p>
         </div>
 
-        {/* Algorithm & Target Selectors */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex flex-wrap items-center p-1 bg-slate-900 rounded-xl border border-white/10 gap-1">
             {ALL_ALGO_IDS.map(id => {
@@ -240,9 +232,7 @@ export const DSAVisualizer: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Grid: Graph Canvas + Control Console */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        {/* SVG Graph Canvas (3 Cols) */}
         <div className="lg:col-span-3 glass-panel rounded-2xl p-4 flex flex-col relative overflow-hidden min-h-[480px]">
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 mb-2 px-2">
             <div className="flex items-center gap-1.5">
@@ -463,7 +453,6 @@ export const DSAVisualizer: React.FC = () => {
           </div>
         </div>
 
-        {/* Telemetry & Step Explanation Console */}
         <div className="flex flex-col gap-4">
           <div className="glass-panel rounded-2xl p-4 flex flex-col gap-2">
             <div className="flex items-center gap-2 text-xs font-bold text-cyan-400 uppercase tracking-wider">
@@ -562,7 +551,6 @@ export const DSAVisualizer: React.FC = () => {
         </div>
       </div>
 
-      {/* Head-to-Head Time Complexity Comparison Section */}
       <div className="glass-panel rounded-2xl p-5 border border-cyan-500/25 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
           <div>
