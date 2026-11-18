@@ -82,3 +82,50 @@ body {
 .neon-glow {
   animation: neon-glow 3s infinite ease-in-out;
 }
+
+@keyframes route-dash {
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+@keyframes float-marker {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-route-dash {
+  animation: route-dash 2.4s linear infinite;
+}
+
+.animate-float-marker {
+  animation: float-marker 4s ease-in-out infinite;
+}
+
+.animate-fade-up {
+  animation: fade-up 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-route-dash,
+  .animate-float-marker,
+  .animate-fade-up,
+  .neon-glow {
+    animation: none !important;
+  }
+}
