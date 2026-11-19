@@ -10,13 +10,21 @@ import {
   CheckCircle2,
   BarChart3,
   Trophy,
+  AlertTriangle,
+  Layers,
 } from 'lucide-react';
 import { BENGALURU_NODES, BENGALURU_EDGES } from '../data/sampleRoadNetwork.ts';
 import { Graph } from '../algorithms/Graph.ts';
-import { runAlgorithm, compareTwoAlgorithms } from '../algorithms/algorithmBenchmark.ts';
+import {
+  buildNegativeWeightDemoGraph,
+  compareTwoAlgorithms,
+  runAlgorithm,
+} from '../algorithms/algorithmBenchmark.ts';
 import { getDefaultPreferences } from '../algorithms/costFunction.ts';
 import {
   ALGORITHM_CATALOG,
+  AlgorithmComparisonReport,
+  GraphEdge,
   RoutingAlgorithmId,
   VisualizerStep,
 } from '../utils/types.ts';
@@ -29,7 +37,9 @@ interface VisNode {
   type: string;
 }
 
-const VIS_NODES: VisNode[] = [
+type DatasetPreset = 'bengaluru' | 'disconnected' | 'negative_cycle';
+
+const BENGALURU_VIS_NODES: VisNode[] = [
   { id: 'node_majestic_interchange', name: 'Majestic Terminus', x: 80, y: 150, type: 'transit_hub' },
   { id: 'node_anand_rao_circle', name: 'Anand Rao Circle', x: 220, y: 90, type: 'junction' },
   { id: 'node_vidhana_soudha', name: 'Vidhana Soudha', x: 380, y: 80, type: 'landmark' },
@@ -46,33 +56,131 @@ const VIS_NODES: VisNode[] = [
   { id: 'node_trinity_circle', name: 'Trinity Circle', x: 940, y: 270, type: 'junction' },
 ];
 
-const ALL_ALGO_IDS: RoutingAlgorithmId[] = ['dijkstra', 'bellman_ford', 'greedy_bfs'];
+const NEGATIVE_DEMO_VIS_NODES: VisNode[] = [
+  { id: 'demo_s', name: 'Source Hub (S)', x: 110, y: 260, type: 'landmark' },
+  { id: 'demo_a', name: 'Node A (+6)', x: 360, y: 120, type: 'junction' },
+  { id: 'demo_b', name: 'Node B (+7)', x: 360, y: 390, type: 'junction' },
+  { id: 'demo_c', name: 'Node C (Rebate)', x: 660, y: 260, type: 'junction' },
+  { id: 'demo_t', name: 'Target Hub (T)', x: 910, y: 260, type: 'landmark' },
+];
 
-function buildVisualizerSubgraph(): Graph {
+const ALL_ALGO_IDS: RoutingAlgorithmId[] = [
+  'dijkstra',
+  'a_star',
+  'bellman_ford',
+  'greedy_bfs',
+  'bfs',
+];
+
+const DATA_STRUCTURES_INFO = [
+  {
+    name: 'Graph',
+    file: 'src/algorithms/Graph.ts',
+    role: 'Models Bengaluru intersections, landmarks, and transit hubs as directed/undirected vertices and weighted corridors with travel-mode filtering.',
+  },
+  {
+    name: 'Adjacency List',
+    file: 'Map<string, GraphEdge[]>',
+    role: 'Stores outgoing edges per vertex in O(V + E) memory so Dijkstra, A*, Greedy BFS, and BFS iterate only real connected neighbors.',
+  },
+  {
+    name: 'Binary Min-Heap',
+    file: 'src/algorithms/MinHeap.ts',
+    role: 'Powers O(log V) extractMin, insert, and O(log V) decreaseKey via an internal index map for Dijkstra, A*, and Greedy BFS.',
+  },
+  {
+    name: 'FIFO Queue',
+    file: 'src/algorithms/Queue.ts',
+    role: 'Enforces First-In-First-Out level-order frontier exploration for unweighted Breadth-First Search (BFS) in O(V + E).',
+  },
+  {
+    name: 'Hash Map',
+    file: 'Map<string, number> / Map<string, Node>',
+    role: 'Provides O(1) expected-time lookup for node metadata, tentative g(n)/dist scores, visited sets, and heap vertex positions.',
+  },
+  {
+    name: 'Parent Mapping',
+    file: 'Map<string, string | null>',
+    role: 'Records predecessor back-pointers during relaxation/discovery so PathReconstruction traces the final route in O(path length).',
+  },
+];
+
+function buildDatasetGraph(
+  preset: DatasetPreset,
+  negWithCycle: boolean
+): {
+  graph: Graph;
+  visNodes: VisNode[];
+  renderEdges: GraphEdge[];
+  defaultStart: string;
+  defaultTarget: string;
+} {
+  if (preset === 'negative_cycle') {
+    const { graph, startId, targetId } = buildNegativeWeightDemoGraph(negWithCycle);
+    const renderEdges: GraphEdge[] = [];
+    for (const n of graph.getAllNodes()) {
+      for (const e of graph.getNeighbors(n.id)) renderEdges.push(e);
+    }
+    return {
+      graph,
+      visNodes: NEGATIVE_DEMO_VIS_NODES,
+      renderEdges,
+      defaultStart: startId,
+      defaultTarget: targetId,
+    };
+  }
+
   const graph = new Graph();
-  const nodeIds = new Set(VIS_NODES.map(n => n.id));
-  for (const vn of VIS_NODES) {
+  const nodeIds = new Set(BENGALURU_VIS_NODES.map(n => n.id));
+  for (const vn of BENGALURU_VIS_NODES) {
     const orig = BENGALURU_NODES.find(n => n.id === vn.id);
     if (orig) graph.addNode(orig);
   }
+
+  const eastCluster = new Set(['node_mg_road_metro', 'node_brigade_road_jn', 'node_trinity_circle']);
+  const renderEdges: GraphEdge[] = [];
+
   for (const edge of BENGALURU_EDGES) {
-    if (nodeIds.has(edge.from) && nodeIds.has(edge.to)) {
-      graph.addEdge(edge, true);
+    if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) continue;
+    if (preset === 'disconnected') {
+      const fromEast = eastCluster.has(edge.from);
+      const toEast = eastCluster.has(edge.to);
+      if (fromEast !== toEast) continue; // Partition graph cleanly into 2 components
     }
+    graph.addEdge(edge, true);
+    renderEdges.push(edge);
   }
-  return graph;
+
+  return {
+    graph,
+    visNodes: BENGALURU_VIS_NODES,
+    renderEdges,
+    defaultStart: 'node_majestic_interchange',
+    defaultTarget: 'node_trinity_circle',
+  };
 }
 
 export const DSAVisualizer: React.FC = () => {
-  const [algorithm, setAlgorithm] = useState<RoutingAlgorithmId>('dijkstra');
-  const [compareAlgoB, setCompareAlgoB] = useState<RoutingAlgorithmId>('bellman_ford');
-  const [startNodeId, setStartNodeId] = useState('node_majestic_interchange');
-  const [targetNodeId, setTargetNodeId] = useState('node_trinity_circle');
+  const [preset, setPreset] = useState<DatasetPreset>('bengaluru');
+  const [negWithCycle, setNegWithCycle] = useState(true);
+  const [algorithm, setAlgorithm] = useState<RoutingAlgorithmId>('a_star');
+  const [compareAlgoB, setCompareAlgoB] = useState<RoutingAlgorithmId>('dijkstra');
+  const [objective, setObjective] =
+    useState<AlgorithmComparisonReport['selectedObjective']>('weighted_cost');
+
+  const dataset = useMemo(
+    () => buildDatasetGraph(preset, negWithCycle),
+    [preset, negWithCycle]
+  );
+
+  const [startNodeId, setStartNodeId] = useState(dataset.defaultStart);
+  const [targetNodeId, setTargetNodeId] = useState(dataset.defaultTarget);
   const [steps, setSteps] = useState<VisualizerStep[]>([]);
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState(800);
+  const [playbackSpeed, setPlaybackSpeed] = useState(750);
   const [finalPath, setFinalPath] = useState<string[]>([]);
+  const [hasNegativeCycle, setHasNegativeCycle] = useState(false);
   const [executionMetrics, setExecutionMetrics] = useState<{
     nodesVisited: number;
     edgesExplored: number;
@@ -81,35 +189,47 @@ export const DSAVisualizer: React.FC = () => {
   } | null>(null);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const subgraph = useMemo(() => buildVisualizerSubgraph(), []);
   const prefs = useMemo(() => getDefaultPreferences('balanced', 'driving'), []);
 
-  const computeTrace = () => {
-    const res = runAlgorithm(subgraph, algorithm, startNodeId, targetNodeId, prefs, {
+  useEffect(() => {
+    setStartNodeId(dataset.defaultStart);
+    setTargetNodeId(dataset.defaultTarget);
+    if (preset === 'negative_cycle') {
+      setAlgorithm('bellman_ford');
+    }
+  }, [preset, dataset.defaultStart, dataset.defaultTarget]);
+
+  useEffect(() => {
+    const validIds = new Set(dataset.visNodes.map(n => n.id));
+    const sId = validIds.has(startNodeId) ? startNodeId : dataset.defaultStart;
+    const tId = validIds.has(targetNodeId) ? targetNodeId : dataset.defaultTarget;
+
+    const res = runAlgorithm(dataset.graph, algorithm, sId, tId, prefs, {
       recordSteps: true,
+      allowNegativeCustomWeight: preset === 'negative_cycle',
     });
     setSteps(res.steps || []);
     setFinalPath(res.pathNodeIds);
+    setHasNegativeCycle(Boolean(res.hasNegativeCycle));
     setExecutionMetrics(res.metrics);
     setCurrentStepIdx(0);
     setIsPlaying(false);
-  };
-
-  useEffect(() => {
-    computeTrace();
-  }, [algorithm, startNodeId, targetNodeId]);
+  }, [dataset, algorithm, startNodeId, targetNodeId, prefs, preset]);
 
   const comparisonReport = useMemo(() => {
+    const validIds = new Set(dataset.visNodes.map(n => n.id));
+    const sId = validIds.has(startNodeId) ? startNodeId : dataset.defaultStart;
+    const tId = validIds.has(targetNodeId) ? targetNodeId : dataset.defaultTarget;
     return compareTwoAlgorithms(
-      subgraph,
+      dataset.graph,
       algorithm,
       compareAlgoB,
-      startNodeId,
-      targetNodeId,
-      prefs
+      sId,
+      tId,
+      prefs,
+      objective
     );
-  }, [subgraph, algorithm, compareAlgoB, startNodeId, targetNodeId, prefs]);
+  }, [dataset, algorithm, compareAlgoB, startNodeId, targetNodeId, prefs, objective]);
 
   useEffect(() => {
     if (isPlaying) {
@@ -130,110 +250,150 @@ export const DSAVisualizer: React.FC = () => {
     };
   }, [isPlaying, steps.length, playbackSpeed]);
 
-  const handleStepForward = () => {
-    setIsPlaying(false);
-    if (currentStepIdx < steps.length - 1) {
-      setCurrentStepIdx(prev => prev + 1);
-    }
-  };
-
-  const handleStepBackward = () => {
-    setIsPlaying(false);
-    if (currentStepIdx > 0) {
-      setCurrentStepIdx(prev => prev - 1);
-    }
-  };
-
-  const handleReset = () => {
-    setIsPlaying(false);
-    setCurrentStepIdx(0);
-  };
-
   const currentStep = steps[currentStepIdx] || null;
   const visitedSet = new Set(currentStep?.visitedNodes || []);
   const frontierSet = new Set(currentStep?.frontierNodes || []);
   const isDone = currentStepIdx === steps.length - 1 && steps.length > 0;
-  const pathSet = new Set(isDone ? finalPath : []);
-
-  const visNodeIds = new Set(VIS_NODES.map(n => n.id));
-  const renderEdges = BENGALURU_EDGES.filter(
-    e => visNodeIds.has(e.from) && visNodeIds.has(e.to)
-  );
+  const pathSet = new Set(isDone && !hasNegativeCycle ? finalPath : []);
 
   const activeAlgoInfo = ALGORITHM_CATALOG[algorithm];
+  const nodeMap = useMemo(
+    () => new Map(dataset.visNodes.map(n => [n.id, n])),
+    [dataset.visNodes]
+  );
 
   return (
     <div className="w-full h-full p-6 pl-20 overflow-y-auto bg-[#07111F] text-slate-100 flex flex-col gap-6">
+      {/* Header */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-white/10">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-mono px-2 py-0.5 rounded bg-blue-500/20 text-cyan-300 border border-blue-500/30">
-              Interactive DSA Trace & Complexity Lab
+              Interactive 5-Algorithm DSA Trace Lab
             </span>
             <span className="text-xs text-slate-400">
               Step {currentStepIdx + 1} of {steps.length || 1}
             </span>
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white mt-1">
-            Graph Algorithm Visualizer & Time Complexity Comparator
+            See How the Algorithms Think
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Step through Dijkstra, Bellman-Ford, and Greedy Best-First Search on the Bengaluru Central Subgraph and compare any pair head-to-head.
+            Step through Dijkstra, A*, Bellman-Ford, Greedy BFS, and FIFO-Queue BFS with live Min-Heap / Queue / Parent Map inspection.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex flex-wrap items-center p-1 bg-slate-900 rounded-xl border border-white/10 gap-1">
-            {ALL_ALGO_IDS.map(id => {
-              const info = ALGORITHM_CATALOG[id];
-              return (
-                <button
-                  key={id}
-                  onClick={() => setAlgorithm(id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    algorithm === id
-                      ? 'bg-blue-600 text-white shadow'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {info.shortName}
-                </button>
-              );
-            })}
+          {/* Dataset Presets */}
+          <div className="flex items-center p-1 bg-slate-900 rounded-xl border border-white/10 text-xs">
+            <button
+              type="button"
+              onClick={() => setPreset('bengaluru')}
+              className={`px-2.5 py-1.5 rounded-lg font-semibold ${
+                preset === 'bengaluru' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Bengaluru Subgraph
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreset('disconnected')}
+              className={`px-2.5 py-1.5 rounded-lg font-semibold ${
+                preset === 'disconnected' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Disconnected Graph
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreset('negative_cycle')}
+              className={`px-2.5 py-1.5 rounded-lg font-semibold ${
+                preset === 'negative_cycle' ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Negative Weights (BF)
+            </button>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <select
-              value={startNodeId}
-              onChange={e => setStartNodeId(e.target.value)}
-              className="bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs focus:outline-none focus:border-cyan-400"
+          {preset === 'negative_cycle' && (
+            <button
+              type="button"
+              onClick={() => setNegWithCycle(c => !c)}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold ${
+                negWithCycle
+                  ? 'bg-red-950/60 border-red-500/50 text-red-200'
+                  : 'bg-emerald-950/50 border-emerald-500/40 text-emerald-200'
+              }`}
             >
-              {VIS_NODES.map(n => (
-                <option key={n.id} value={n.id}>
-                  Start: {n.name}
-                </option>
-              ))}
-            </select>
-
-            <span className="text-slate-500">→</span>
-
-            <select
-              value={targetNodeId}
-              onChange={e => setTargetNodeId(e.target.value)}
-              className="bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs focus:outline-none focus:border-cyan-400"
-            >
-              {VIS_NODES.map(n => (
-                <option key={n.id} value={n.id}>
-                  Dest: {n.name}
-                </option>
-              ))}
-            </select>
-          </div>
+              {negWithCycle ? 'Mode: With Negative Cycle' : 'Mode: Acyclic Negative Edge'}
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <div className="lg:col-span-3 glass-panel rounded-2xl p-4 flex flex-col relative overflow-hidden min-h-[480px]">
+      {/* Algorithm Tabs & Source/Target Selectors */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center p-1 bg-slate-900 rounded-xl border border-white/10 gap-1">
+          {ALL_ALGO_IDS.map(id => {
+            const info = ALGORITHM_CATALOG[id];
+            const disabled = preset === 'negative_cycle' && id !== 'bellman_ford';
+            return (
+              <button
+                key={id}
+                type="button"
+                disabled={disabled}
+                onClick={() => setAlgorithm(id)}
+                title={
+                  disabled
+                    ? 'Only Bellman-Ford supports negative edge weights safely'
+                    : info.name
+                }
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  algorithm === id
+                    ? 'bg-blue-600 text-white shadow'
+                    : disabled
+                    ? 'text-slate-600 cursor-not-allowed'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {info.shortName}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 text-xs">
+          <select
+            value={startNodeId}
+            onChange={e => setStartNodeId(e.target.value)}
+            className="bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs focus:outline-none focus:border-cyan-400"
+          >
+            {dataset.visNodes.map(n => (
+              <option key={n.id} value={n.id}>
+                Start: {n.name}
+              </option>
+            ))}
+          </select>
+
+          <span className="text-slate-500">→</span>
+
+          <select
+            value={targetNodeId}
+            onChange={e => setTargetNodeId(e.target.value)}
+            className="bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs focus:outline-none focus:border-cyan-400"
+          >
+            {dataset.visNodes.map(n => (
+              <option key={n.id} value={n.id}>
+                Dest: {n.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Main Canvas + Synchronized Inspector */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-8 glass-panel rounded-2xl p-4 flex flex-col relative overflow-hidden min-h-[480px]">
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 mb-2 px-2">
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-cyan-400 border border-white" />
@@ -245,7 +405,7 @@ export const DSAVisualizer: React.FC = () => {
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-amber-400 border border-amber-300" />
-              <span>Frontier</span>
+              <span>Frontier ({algorithm === 'bfs' ? 'Queue' : algorithm === 'bellman_ford' ? 'Updated' : 'Min-Heap'})</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-emerald-400 border border-emerald-300" />
@@ -255,16 +415,17 @@ export const DSAVisualizer: React.FC = () => {
 
           <div className="w-full flex-1 relative flex items-center justify-center bg-slate-950/70 rounded-xl border border-white/5 p-2">
             <svg viewBox="0 0 1020 520" className="w-full h-full max-h-[500px]">
-              {renderEdges.map(edge => {
-                const u = VIS_NODES.find(n => n.id === edge.from);
-                const v = VIS_NODES.find(n => n.id === edge.to);
+              {dataset.renderEdges.map((edge, idx) => {
+                const u = nodeMap.get(edge.from);
+                const v = nodeMap.get(edge.to);
                 if (!u || !v) return null;
 
                 const isPathEdge =
                   isDone &&
-                  finalPath.some((nodeId, idx) => {
-                    if (idx >= finalPath.length - 1) return false;
-                    const nextId = finalPath[idx + 1];
+                  !hasNegativeCycle &&
+                  finalPath.some((nodeId, i) => {
+                    if (i >= finalPath.length - 1) return false;
+                    const nextId = finalPath[i + 1];
                     return (
                       (nodeId === edge.from && nextId === edge.to) ||
                       (nodeId === edge.to && nextId === edge.from)
@@ -275,8 +436,15 @@ export const DSAVisualizer: React.FC = () => {
                   currentStep?.currentNodeId === edge.from &&
                   currentStep?.neighborNodeId === edge.to;
 
+                const labelText =
+                  preset === 'negative_cycle' && typeof edge.customWeight === 'number'
+                    ? `${edge.customWeight > 0 ? '+' : ''}${edge.customWeight}`
+                    : algorithm === 'bfs'
+                    ? '1 hop'
+                    : `${edge.distanceKm}k`;
+
                 return (
-                  <g key={`${edge.from}--${edge.to}`}>
+                  <g key={`${edge.from}--${edge.to}-${idx}`}>
                     <line
                       x1={u.x}
                       y1={u.y}
@@ -287,16 +455,18 @@ export const DSAVisualizer: React.FC = () => {
                           ? '#22d3ee'
                           : isCurrentlyRelaxed
                           ? '#f59e0b'
+                          : (edge.customWeight ?? 1) < 0
+                          ? '#f59e0b'
                           : '#1e293b'
                       }
-                      strokeWidth={isPathEdge ? 4 : isCurrentlyRelaxed ? 3 : 1.5}
+                      strokeWidth={isPathEdge ? 4 : isCurrentlyRelaxed ? 3 : 1.75}
                       strokeDasharray={isCurrentlyRelaxed ? '4 2' : undefined}
-                      strokeOpacity={isPathEdge ? 1 : 0.8}
+                      strokeOpacity={isPathEdge ? 1 : 0.85}
                     />
                     <rect
-                      x={(u.x + v.x) / 2 - 16}
+                      x={(u.x + v.x) / 2 - 18}
                       y={(u.y + v.y) / 2 - 9}
-                      width={32}
+                      width={36}
                       height={18}
                       rx={4}
                       fill="#0b1424"
@@ -306,18 +476,24 @@ export const DSAVisualizer: React.FC = () => {
                     <text
                       x={(u.x + v.x) / 2}
                       y={(u.y + v.y) / 2 + 3}
-                      fill={isPathEdge ? '#22d3ee' : '#94a3b8'}
+                      fill={
+                        isPathEdge
+                          ? '#22d3ee'
+                          : (edge.customWeight ?? 1) < 0
+                          ? '#fbbf24'
+                          : '#94a3b8'
+                      }
                       fontSize="9"
                       fontFamily="JetBrains Mono"
                       textAnchor="middle"
                     >
-                      {edge.distanceKm}k
+                      {labelText}
                     </text>
                   </g>
                 );
               })}
 
-              {VIS_NODES.map(node => {
+              {dataset.visNodes.map(node => {
                 const isStart = node.id === startNodeId;
                 const isTarget = node.id === targetNodeId;
                 const isCurrent = currentStep?.currentNodeId === node.id;
@@ -351,7 +527,7 @@ export const DSAVisualizer: React.FC = () => {
                 const dist = currentStep?.tentativeDistances[node.id];
 
                 return (
-                  <g key={node.id} className="cursor-pointer">
+                  <g key={node.id}>
                     {isCurrent && (
                       <circle
                         cx={node.x}
@@ -363,7 +539,6 @@ export const DSAVisualizer: React.FC = () => {
                         opacity={0.6}
                       />
                     )}
-
                     <circle
                       cx={node.x}
                       cy={node.y}
@@ -372,7 +547,6 @@ export const DSAVisualizer: React.FC = () => {
                       stroke={strokeColor}
                       strokeWidth={isStart || isTarget || isCurrent || isInFinalPath ? 3 : 1.5}
                     />
-
                     <text
                       x={node.x}
                       y={node.y + 4}
@@ -382,9 +556,12 @@ export const DSAVisualizer: React.FC = () => {
                       fontWeight="bold"
                       textAnchor="middle"
                     >
-                      {dist !== undefined && dist !== Infinity ? dist.toFixed(1) : '∞'}
+                      {dist !== undefined && dist !== Infinity
+                        ? algorithm === 'bfs'
+                          ? `${dist}`
+                          : dist.toFixed(1)
+                        : '∞'}
                     </text>
-
                     <text
                       x={node.x}
                       y={node.y + radius + 14}
@@ -401,37 +578,48 @@ export const DSAVisualizer: React.FC = () => {
             </svg>
           </div>
 
+          {/* Playback Controls */}
           <div className="flex flex-wrap items-center justify-between gap-4 mt-4 pt-3 border-t border-white/5">
             <div className="flex items-center gap-2">
               <button
-                onClick={handleReset}
-                title="Reset to initial state"
+                type="button"
+                onClick={() => {
+                  setIsPlaying(false);
+                  setCurrentStepIdx(0);
+                }}
+                title="Reset"
                 className="p-2 rounded-lg bg-slate-900 border border-white/10 hover:bg-slate-800 text-slate-300"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
-
               <button
-                onClick={handleStepBackward}
+                type="button"
+                onClick={() => {
+                  setIsPlaying(false);
+                  setCurrentStepIdx(p => Math.max(0, p - 1));
+                }}
                 disabled={currentStepIdx === 0}
-                title="Step Backward"
+                title="Previous Step"
                 className="p-2 rounded-lg bg-slate-900 border border-white/10 hover:bg-slate-800 text-slate-300 disabled:opacity-40"
               >
                 <SkipBack className="w-4 h-4" />
               </button>
-
               <button
-                onClick={() => setIsPlaying(!isPlaying)}
+                type="button"
+                onClick={() => setIsPlaying(p => !p)}
                 className="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-semibold text-xs flex items-center gap-2 shadow-lg shadow-cyan-500/25"
               >
                 {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                <span>{isPlaying ? 'Pause' : 'Start Animation'}</span>
+                <span>{isPlaying ? 'Pause' : 'Play Trace'}</span>
               </button>
-
               <button
-                onClick={handleStepForward}
+                type="button"
+                onClick={() => {
+                  setIsPlaying(false);
+                  setCurrentStepIdx(p => Math.min(Math.max(0, steps.length - 1), p + 1));
+                }}
                 disabled={currentStepIdx >= steps.length - 1}
-                title="Step Forward"
+                title="Next Step"
                 className="p-2 rounded-lg bg-slate-900 border border-white/10 hover:bg-slate-800 text-slate-300 disabled:opacity-40"
               >
                 <SkipForward className="w-4 h-4" />
@@ -453,14 +641,15 @@ export const DSAVisualizer: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-col gap-4">
+        {/* Synchronized Inspector Column */}
+        <div className="lg:col-span-4 flex flex-col gap-4">
+          {/* Decision Log */}
           <div className="glass-panel rounded-2xl p-4 flex flex-col gap-2">
             <div className="flex items-center gap-2 text-xs font-bold text-cyan-400 uppercase tracking-wider">
               <Activity className="w-4 h-4" />
               <span>Algorithm Decision Log</span>
             </div>
-
-            <div className="p-3 rounded-xl bg-slate-950/80 border border-white/10 min-h-[110px] text-xs leading-relaxed text-slate-200 font-mono">
+            <div className="p-3 rounded-xl bg-slate-950/80 border border-white/10 min-h-[100px] text-xs leading-relaxed text-slate-200 font-mono">
               {currentStep ? (
                 <>
                   <div className="text-cyan-300 font-semibold mb-1">
@@ -474,12 +663,72 @@ export const DSAVisualizer: React.FC = () => {
             </div>
           </div>
 
+          {/* Synchronized Frontier Data Structure State */}
+          <div className="glass-panel rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                <Layers className="w-4 h-4 text-amber-400" />
+                <span>Live Data Structure State</span>
+              </h3>
+              <span className="text-[10px] font-mono text-cyan-300">
+                {currentStep?.dataStructureLabel || activeAlgoInfo.mainApproach}
+              </span>
+            </div>
+
+            {currentStep?.frontierDetails && currentStep.frontierDetails.length > 0 ? (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                {currentStep.frontierDetails.map((item, idx) => (
+                  <div
+                    key={`${item.id}-${idx}`}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-900/75 border border-white/10 flex items-center justify-between text-[11px] font-mono"
+                  >
+                    <span className="text-white truncate">
+                      {idx === 0 && algorithm === 'bfs' ? '[FRONT] ' : ''}
+                      {nodeMap.get(item.id)?.name || item.id}
+                    </span>
+                    <span className="text-amber-300 shrink-0 ml-2">
+                      {algorithm === 'a_star'
+                        ? `f=${item.priority} (g=${item.g ?? 0}+h=${item.h ?? 0})`
+                        : algorithm === 'bfs'
+                        ? `depth=${item.priority}`
+                        : algorithm === 'greedy_bfs'
+                        ? `h=${item.priority}`
+                        : `key=${item.priority}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="p-2.5 rounded-lg bg-slate-900/50 border border-white/5 text-[11px] text-slate-400">
+                Frontier is currently empty.
+              </div>
+            )}
+
+            {/* Parent Map Snapshot */}
+            <div className="pt-2 border-t border-white/5">
+              <div className="text-[10px] font-mono uppercase text-slate-400 mb-1">
+                Parent Map ({Object.keys(currentStep?.parentMap || {}).length} pointers)
+              </div>
+              <div className="max-h-24 overflow-y-auto space-y-1 text-[10px] font-mono text-slate-300">
+                {Object.entries(currentStep?.parentMap || {})
+                  .slice(0, 6)
+                  .map(([child, parent]) => (
+                    <div key={child} className="truncate">
+                      <span className="text-cyan-300">{nodeMap.get(child)?.name || child}</span>
+                      <span className="text-slate-500"> ← </span>
+                      <span>{nodeMap.get(parent)?.name || parent}</span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Telemetry */}
           <div className="glass-panel rounded-2xl p-4 space-y-3">
             <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
               <Cpu className="w-4 h-4 text-blue-400" />
               {activeAlgoInfo.name} Telemetry
             </h3>
-
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="p-2.5 rounded-lg bg-slate-900/60 border border-white/5">
                 <span className="text-[10px] text-slate-400 block">Nodes Visited</span>
@@ -487,76 +736,93 @@ export const DSAVisualizer: React.FC = () => {
                   {currentStep?.visitedNodes.length || 0}
                 </span>
               </div>
-
               <div className="p-2.5 rounded-lg bg-slate-900/60 border border-white/5">
-                <span className="text-[10px] text-slate-400 block">Heap Operations</span>
+                <span className="text-[10px] text-slate-400 block">
+                  {algorithm === 'bfs' ? 'Queue Ops' : 'Heap Ops'}
+                </span>
                 <span className="text-base font-bold text-cyan-400 font-mono tabular-nums">
                   {currentStep?.heapOperations || 0}
                 </span>
               </div>
-
               <div className="p-2.5 rounded-lg bg-slate-900/60 border border-white/5">
                 <span className="text-[10px] text-slate-400 block">Edges Explored</span>
                 <span className="text-base font-bold text-slate-200 font-mono tabular-nums">
                   {executionMetrics?.edgesExplored || 0}
                 </span>
               </div>
-
               <div className="p-2.5 rounded-lg bg-slate-900/60 border border-white/5">
-                <span className="text-[10px] text-slate-400 block">Execution Time</span>
+                <span className="text-[10px] text-slate-400 block">Runtime</span>
                 <span className="text-base font-bold text-emerald-400 font-mono tabular-nums">
                   {executionMetrics?.executionTimeMs ?? 0} ms
                 </span>
               </div>
             </div>
-
-            <div className="p-2.5 rounded-lg bg-blue-950/30 border border-blue-500/20 text-[11px] text-slate-300 leading-normal space-y-1">
-              <div className="font-semibold text-cyan-400">Complexity Profile:</div>
+            <div className="p-2.5 rounded-lg bg-blue-950/30 border border-blue-500/20 text-[11px] text-slate-300 space-y-1">
               <div>
                 Time: <span className="font-mono text-cyan-300">{activeAlgoInfo.timeComplexity}</span>
               </div>
               <div>
-                Space: <span className="font-mono text-slate-200">{activeAlgoInfo.spaceComplexity}</span>
-              </div>
-              <div>
-                Guarantee:{' '}
-                <span className={activeAlgoInfo.optimal ? 'text-emerald-400' : 'text-amber-400'}>
-                  {activeAlgoInfo.optimal ? 'Optimal Lowest Cost' : 'Fast Heuristic (Non-Optimal)'}
-                </span>
+                Optimality: <span className="text-emerald-300">{activeAlgoInfo.optimalityLabel}</span>
               </div>
             </div>
           </div>
 
           {isDone && (
-            <div className="glass-panel rounded-2xl p-4 border border-emerald-500/30">
-              <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 mb-1">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Reconstructed Path</span>
-              </div>
-              <div className="text-xs text-slate-300 font-mono leading-relaxed mt-1">
-                {finalPath.map((id, idx) => {
-                  const node = VIS_NODES.find(n => n.id === id);
-                  return (
-                    <span key={id}>
-                      <span className="text-cyan-300 font-semibold">{node?.name || id}</span>
-                      {idx < finalPath.length - 1 && (
-                        <span className="text-slate-500 mx-1">→</span>
-                      )}
-                    </span>
-                  );
-                })}
-              </div>
+            <div
+              className={`glass-panel rounded-2xl p-4 border ${
+                hasNegativeCycle
+                  ? 'border-red-500/40'
+                  : finalPath.length >= 2
+                  ? 'border-emerald-500/30'
+                  : 'border-amber-500/35'
+              }`}
+            >
+              {hasNegativeCycle ? (
+                <div className="text-xs text-red-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <span>
+                    Negative-weight cycle detected! Bellman-Ford terminated safely without emitting an invalid infinite loop path.
+                  </span>
+                </div>
+              ) : finalPath.length >= 2 ? (
+                <>
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 mb-1">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Reconstructed Path ({finalPath.length - 1} segments)</span>
+                  </div>
+                  <div className="text-xs text-slate-300 font-mono leading-relaxed mt-1">
+                    {finalPath.map((id, idx) => (
+                      <span key={id}>
+                        <span className="text-cyan-300 font-semibold">
+                          {nodeMap.get(id)?.name || id}
+                        </span>
+                        {idx < finalPath.length - 1 && (
+                          <span className="text-slate-500 mx-1">→</span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    No reachable path exists between these two vertices (disconnected component).
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
       </div>
 
+      {/* Head-to-Head Comparator */}
       <div className="glass-panel rounded-2xl p-5 border border-cyan-500/25 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
           <div>
             <div className="flex items-center gap-2 text-xs font-mono text-cyan-400">
               <BarChart3 className="w-4 h-4" />
-              <span>Head-to-Head Time Complexity Comparison</span>
+              <span>Head-to-Head Complexity Comparison</span>
             </div>
             <h2 className="text-base font-bold text-white mt-0.5">
               Compare {ALGORITHM_CATALOG[algorithm].name} vs.{' '}
@@ -564,8 +830,19 @@ export const DSAVisualizer: React.FC = () => {
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-400">Compare Against:</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              value={objective}
+              onChange={e =>
+                setObjective(e.target.value as AlgorithmComparisonReport['selectedObjective'])
+              }
+              className="bg-slate-900 border border-white/15 rounded-lg px-3 py-1.5 text-cyan-200 text-xs font-semibold focus:outline-none"
+            >
+              <option value="weighted_cost">Objective: Weighted Cost</option>
+              <option value="heuristic_guided">Objective: Heuristic Efficiency</option>
+              <option value="unweighted_min_edges">Objective: Min Segments (BFS)</option>
+            </select>
+
             <select
               value={compareAlgoB}
               onChange={e => setCompareAlgoB(e.target.value as RoutingAlgorithmId)}
@@ -573,14 +850,14 @@ export const DSAVisualizer: React.FC = () => {
             >
               {ALL_ALGO_IDS.map(id => (
                 <option key={id} value={id}>
-                  {ALGORITHM_CATALOG[id].name} ({ALGORITHM_CATALOG[id].timeComplexity})
+                  vs {ALGORITHM_CATALOG[id].name}
                 </option>
               ))}
             </select>
           </div>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-400/35 flex flex-col gap-1.5">
+        <div className="p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-400/35 flex flex-col gap-1">
           <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
             <Trophy className="w-4 h-4" />
             <span>Best Algorithm for This Subgraph: {comparisonReport.winnerName}</span>
@@ -603,9 +880,7 @@ export const DSAVisualizer: React.FC = () => {
                   {idx === 0 ? 'Active: ' : 'Baseline: '}
                   {item.name}
                 </span>
-                <span className="font-mono text-[11px] text-cyan-300">
-                  {item.timeComplexity}
-                </span>
+                <span className="font-mono text-[11px] text-cyan-300">{item.timeComplexity}</span>
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 block">Nodes Visited</span>
@@ -616,15 +891,39 @@ export const DSAVisualizer: React.FC = () => {
                 <span className="font-mono font-bold text-white">{item.edgesExplored}</span>
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 block">Heap Operations</span>
-                <span className="font-mono font-bold text-cyan-400">{item.heapOperations}</span>
+                <span className="text-[10px] text-slate-400 block">Segments</span>
+                <span className="font-mono font-bold text-cyan-400">{item.edgeHops}</span>
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 block">Avg Runtime / Cost</span>
+                <span className="text-[10px] text-slate-400 block">Runtime / Cost</span>
                 <span className="font-mono font-bold text-emerald-400">
-                  {item.executionTimeMs} ms · {item.totalCost}
+                  {item.executionTimeMs} ms · {item.found ? item.totalCost : '∞'}
                 </span>
               </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Data Structures Powering PathWise */}
+      <div className="glass-panel rounded-2xl p-5 border border-white/10 space-y-4">
+        <div>
+          <h2 className="text-base font-bold text-white">Data Structures Powering PathWise</h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Core implemented structures driving graph representation, frontier scheduling, and path reconstruction
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {DATA_STRUCTURES_INFO.map(ds => (
+            <div
+              key={ds.name}
+              className="p-3.5 rounded-xl bg-slate-900/55 border border-white/10 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-white">{ds.name}</span>
+                <span className="text-[10px] font-mono text-cyan-300 truncate">{ds.file}</span>
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed">{ds.role}</p>
             </div>
           ))}
         </div>

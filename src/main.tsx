@@ -8,21 +8,23 @@ declare global {
   }
 }
 
-// Tier 1: Detect Google Maps Platform auth & quota errors before rendering
+// Detect Google Maps Platform auth & quota errors before rendering
 window.gm_authFailure = () => {
-  window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  window.dispatchEvent(new CustomEvent('gmp-map-auth-error'));
 };
 
 const origConsoleError = console.error;
 console.error = (...args: unknown[]) => {
   origConsoleError(...args);
+  const msg = args.map(a => String(a)).join(' ');
   if (
-    args.some(
-      a =>
-        typeof a === 'string' &&
-        (a.includes('OverQuotaMapError') || a.includes('QuotaExceededError'))
-    )
+    msg.includes('InvalidKeyMapError') ||
+    msg.includes('ApiNotActivatedMapError') ||
+    msg.includes('RefererNotAllowedMapError') ||
+    msg.includes('ExpiredKeyMapError')
   ) {
+    window.dispatchEvent(new CustomEvent('gmp-map-auth-error'));
+  } else if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
     window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
   }
 };

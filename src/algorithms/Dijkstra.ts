@@ -49,18 +49,32 @@ export function runDijkstra(
   distances.set(startNodeId, 0);
   heap.insert({ id: startNodeId, priority: 0 });
 
+  const buildFrontierDetails = () =>
+    heap
+      .toArray()
+      .slice()
+      .sort((a, b) => a.priority - b.priority)
+      .slice(0, 8)
+      .map(el => ({
+        id: el.id,
+        priority: Number(el.priority.toFixed(2)),
+        g: Number(el.priority.toFixed(2)),
+      }));
+
   if (options.recordSteps) {
     steps.push({
       stepNumber: ++stepCounter,
       type: 'select',
       currentNodeId: startNodeId,
       tentativeDistance: 0,
-      explanation: `Initialized Dijkstra's algorithm. Source node "${graph.getNode(startNodeId)?.name || startNodeId}" distance set to 0. Added to Min Heap.`,
+      explanation: `Initialized Dijkstra's algorithm. Source node "${graph.getNode(startNodeId)?.name || startNodeId}" distance set to 0. Added to Binary Min-Heap.`,
       visitedNodes: [],
       frontierNodes: [startNodeId],
+      frontierDetails: buildFrontierDetails(),
       tentativeDistances: { [startNodeId]: 0 },
       parentMap: {},
       heapOperations: heap.stats.insertCount,
+      dataStructureLabel: 'Binary Min-Heap (ordered by known cost g(n))',
     });
   }
 
@@ -85,12 +99,17 @@ export function runDijkstra(
         type: 'select',
         currentNodeId: u,
         tentativeDistance: currentDist,
-        explanation: `Extracted node "${uNode?.name || u}" from Min Heap with smallest tentative cost (${currentDist.toFixed(2)}).`,
+        explanation: `Node "${uNode?.name || u}" selected because it has the lowest known accumulated cost (${currentDist.toFixed(2)}) in the Min-Heap.`,
         visitedNodes: Array.from(visited),
         frontierNodes: heap.toArray().map(h => h.id),
+        frontierDetails: buildFrontierDetails(),
         tentativeDistances: Object.fromEntries(distances),
-        parentMap: Object.fromEntries(Array.from(parents.entries()).filter(([_, p]) => p !== null) as [string, string][]),
-        heapOperations: heap.stats.insertCount + heap.stats.extractCount + heap.stats.decreaseKeyCount,
+        parentMap: Object.fromEntries(
+          Array.from(parents.entries()).filter(([_, p]) => p !== null) as [string, string][]
+        ),
+        heapOperations:
+          heap.stats.insertCount + heap.stats.extractCount + heap.stats.decreaseKeyCount,
+        dataStructureLabel: 'Binary Min-Heap (ordered by known cost g(n))',
       });
     }
 
@@ -105,9 +124,14 @@ export function runDijkstra(
           explanation: `Target destination "${uNode?.name || u}" reached! Optimal path found with total cost ${currentDist.toFixed(2)}.`,
           visitedNodes: Array.from(visited),
           frontierNodes: [],
+          frontierDetails: [],
           tentativeDistances: Object.fromEntries(distances),
-          parentMap: Object.fromEntries(Array.from(parents.entries()).filter(([_, p]) => p !== null) as [string, string][]),
-          heapOperations: heap.stats.insertCount + heap.stats.extractCount,
+          parentMap: Object.fromEntries(
+            Array.from(parents.entries()).filter(([_, p]) => p !== null) as [string, string][]
+          ),
+          heapOperations:
+            heap.stats.insertCount + heap.stats.extractCount + heap.stats.decreaseKeyCount,
+          dataStructureLabel: 'Binary Min-Heap (ordered by known cost g(n))',
         });
       }
       break;
@@ -119,7 +143,10 @@ export function runDijkstra(
       const v = edge.to;
       if (visited.has(v)) continue;
 
-      const penaltyMultiplier = options.edgePenalties?.get(`${u}--${v}`) || options.edgePenalties?.get(`${v}--${u}`) || 1.0;
+      const penaltyMultiplier =
+        options.edgePenalties?.get(`${u}--${v}`) ||
+        options.edgePenalties?.get(`${v}--${u}`) ||
+        1.0;
       const { totalCost: edgeCost } = calculateEdgeCost(edge, prefs, penaltyMultiplier);
       const newDist = currentDist + edgeCost;
       const oldDist = distances.get(v) ?? Infinity;
@@ -146,26 +173,33 @@ export function runDijkstra(
             explanation: `Relaxed edge (${uNode?.name || u} → ${vNode?.name || v}). Tentative cost improved from ${oldDist === Infinity ? '∞' : oldDist.toFixed(2)} to ${newDist.toFixed(2)}.`,
             visitedNodes: Array.from(visited),
             frontierNodes: heap.toArray().map(h => h.id),
+            frontierDetails: buildFrontierDetails(),
             tentativeDistances: Object.fromEntries(distances),
-            parentMap: Object.fromEntries(Array.from(parents.entries()).filter(([_, p]) => p !== null) as [string, string][]),
-            heapOperations: heap.stats.insertCount + heap.stats.extractCount + heap.stats.decreaseKeyCount,
+            parentMap: Object.fromEntries(
+              Array.from(parents.entries()).filter(([_, p]) => p !== null) as [string, string][]
+            ),
+            heapOperations:
+              heap.stats.insertCount + heap.stats.extractCount + heap.stats.decreaseKeyCount,
+            dataStructureLabel: 'Binary Min-Heap (ordered by known cost g(n))',
           });
         }
       }
     }
   }
 
-  // Reconstruct path
+  // Reconstruct path safely
   const pathNodeIds: string[] = [];
-  if (found || distances.get(targetNodeId) !== Infinity) {
+  if (found && (distances.get(targetNodeId) ?? Infinity) < Infinity) {
     let curr: string | null = targetNodeId;
-    while (curr !== null) {
+    const guard = new Set<string>();
+    while (curr !== null && !guard.has(curr)) {
+      guard.add(curr);
       pathNodeIds.unshift(curr);
+      if (curr === startNodeId) break;
       curr = parents.get(curr) || null;
-      if (curr === startNodeId) {
-        pathNodeIds.unshift(startNodeId);
-        break;
-      }
+    }
+    if (pathNodeIds[0] !== startNodeId) {
+      pathNodeIds.length = 0;
     }
   }
 
@@ -173,15 +207,16 @@ export function runDijkstra(
 
   return {
     pathNodeIds,
-    totalCost: distances.get(targetNodeId) || Infinity,
+    totalCost: found ? (distances.get(targetNodeId) ?? Infinity) : Infinity,
     distances,
     parents,
     visitedOrder,
     metrics: {
       nodesVisited: visited.size,
       edgesExplored,
-      heapOperations: heap.stats.insertCount + heap.stats.extractCount + heap.stats.decreaseKeyCount,
-      executionTimeMs: Number(executionTimeMs.toFixed(2)),
+      heapOperations:
+        heap.stats.insertCount + heap.stats.extractCount + heap.stats.decreaseKeyCount,
+      executionTimeMs: Number(executionTimeMs.toFixed(3)),
     },
     steps: options.recordSteps ? steps : undefined,
   };

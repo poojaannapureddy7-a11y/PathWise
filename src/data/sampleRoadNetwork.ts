@@ -1,4 +1,4 @@
-import { GraphNode, GraphEdge } from '../utils/types.ts';
+import { GraphNode, GraphEdge, TravelMode } from '../utils/types.ts';
 import { haversineDistanceKm } from '../utils/geoUtils.ts';
 import { Graph } from '../algorithms/Graph.ts';
 
@@ -79,6 +79,8 @@ function createEdge(
     cycleSuitability?: number;
     preferencePenalty?: number;
     curvature?: number;
+    oneWay?: boolean;
+    allowedModes?: TravelMode[];
   } = {}
 ): GraphEdge {
   const fromNode = BENGALURU_NODES.find(n => n.id === from);
@@ -159,6 +161,8 @@ function createEdge(
     walkSuitability,
     cycleSuitability,
     preferencePenalty: options.preferencePenalty ?? 0,
+    oneWay: options.oneWay,
+    allowedModes: options.allowedModes,
   };
 }
 
@@ -166,19 +170,19 @@ export const BENGALURU_EDGES: GraphEdge[] = [
   // Central Core Connections
   createEdge('node_vidhana_soudha', 'node_high_court', 'Ambedkar Veedhi', 'arterial', 45, { walkSuitability: 0.9, cycleSuitability: 0.85, turnPenalty: 0.14 }),
   createEdge('node_high_court', 'node_chinnaswamy', 'Cubbon Road', 'arterial', 48, { turnPenalty: 0.16 }),
-  createEdge('node_high_court', 'node_cubbon_park_inside', 'High Court Park Walkway', 'scenic_park', 24, { walkSuitability: 0.98, cycleSuitability: 0.95, turnPenalty: 0.38 }),
-  createEdge('node_cubbon_park_inside', 'node_kasturba_cross', 'Kasturba Promenade', 'scenic_park', 24, { walkSuitability: 0.98, cycleSuitability: 0.95, turnPenalty: 0.36 }),
+  createEdge('node_high_court', 'node_cubbon_park_inside', 'High Court Park Walkway', 'scenic_park', 24, { walkSuitability: 0.98, cycleSuitability: 0.95, turnPenalty: 0.38, allowedModes: ['walking', 'cycling'] }),
+  createEdge('node_cubbon_park_inside', 'node_kasturba_cross', 'Kasturba Promenade', 'scenic_park', 24, { walkSuitability: 0.98, cycleSuitability: 0.95, turnPenalty: 0.36, allowedModes: ['walking', 'cycling'] }),
   createEdge('node_kasturba_cross', 'node_ub_city', 'Vittal Mallya Road', 'collector', 36, { walkSuitability: 0.82, cycleSuitability: 0.72, turnPenalty: 0.45 }),
   createEdge('node_ub_city', 'node_residency_road', 'Lavelle Road / Richmond Rd', 'local', 30, { turnPenalty: 0.72 }),
   createEdge('node_chinnaswamy', 'node_mg_road_metro', 'Mahatma Gandhi Road', 'arterial', 50, { walkSuitability: 0.7, turnPenalty: 0.12 }),
-  createEdge('node_mg_road_metro', 'node_brigade_road_jn', 'Brigade Road Promenade', 'local', 26, { walkSuitability: 0.85, cycleSuitability: 0.6, turnPenalty: 0.78 }),
+  createEdge('node_mg_road_metro', 'node_brigade_road_jn', 'Brigade Road (One-Way Southbound)', 'local', 26, { walkSuitability: 0.85, cycleSuitability: 0.6, turnPenalty: 0.78, oneWay: true }),
   createEdge('node_brigade_road_jn', 'node_residency_road', 'Residency Road Corridor', 'collector', 38, { turnPenalty: 0.52 }),
   createEdge('node_vidhana_soudha', 'node_hudson_circle', 'Nrupathunga Road', 'arterial', 44, { turnPenalty: 0.12 }),
   createEdge('node_hudson_circle', 'node_kasturba_cross', 'Corporation / Hudson link', 'local', 30, { turnPenalty: 0.68 }),
   createEdge('node_vidhana_soudha', 'node_anand_rao_circle', 'Seshadri Road', 'arterial', 48, { turnPenalty: 0.15 }),
   createEdge('node_vidhana_soudha', 'node_residency_road', 'Kasturba / Richmond Straight Link', 'arterial', 50, { turnPenalty: 0.04, curvature: 1.24 }),
   createEdge('node_anand_rao_circle', 'node_majestic_interchange', 'Subedar Chatram Road', 'collector', 35, { turnPenalty: 0.48 }),
-  createEdge('node_majestic_interchange', 'node_hudson_circle', 'KG Road (Kempegowda Rd)', 'local', 32, { turnPenalty: 0.7 }),
+  createEdge('node_hudson_circle', 'node_majestic_interchange', 'KG Road (One-Way Westbound)', 'local', 32, { turnPenalty: 0.7, oneWay: true }),
 
   // East Corridor (MG Rd / Ulsoor / Indiranagar / KR Puram / Old Airport / Whitefield)
   createEdge('node_mg_road_metro', 'node_trinity_circle', 'MG Road East Expressway', 'arterial', 55, { turnPenalty: 0.14 }),
@@ -219,6 +223,7 @@ export const BENGALURU_EDGES: GraphEdge[] = [
     walkSuitability: 0.0,
     cycleSuitability: 0.0,
     curvature: 1.12,
+    allowedModes: ['driving'],
   }),
   createEdge('node_koramangala_sony_world', 'node_silk_board_junction', 'Madiwala / Sarjapur Jn Link', 'collector', 40, { turnPenalty: 0.48 }),
   createEdge('node_jayanagar_4th_block', 'node_btm_layout_ring_rd', 'BTM 29th Main', 'collector', 36, { turnPenalty: 0.48 }),
@@ -234,6 +239,7 @@ export const BENGALURU_EDGES: GraphEdge[] = [
     walkSuitability: 0.0,
     cycleSuitability: 0.0,
     curvature: 1.18,
+    allowedModes: ['driving'],
   }),
   createEdge('node_ecity_elevated_ramp', 'node_electronic_city_phase1', 'Electronic City Elevated Expressway (Toll)', 'highway', 88, {
     isToll: true,
@@ -242,6 +248,7 @@ export const BENGALURU_EDGES: GraphEdge[] = [
     walkSuitability: 0.0,
     cycleSuitability: 0.0,
     curvature: 1.18,
+    allowedModes: ['driving'],
   }),
   createEdge('node_silk_board_junction', 'node_bommanahalli_hosur', 'Hosur Surface Rd (Silk Board - Bommanahalli)', 'local', 32, {
     isToll: false,
@@ -267,6 +274,7 @@ export const BENGALURU_EDGES: GraphEdge[] = [
     turnPenalty: 0.03,
     walkSuitability: 0.0,
     cycleSuitability: 0.0,
+    allowedModes: ['driving'],
   }),
 
   // West Corridor
@@ -299,10 +307,12 @@ export const BENGALURU_EDGES: GraphEdge[] = [
     turnPenalty: 0.02,
     walkSuitability: 0.0,
     cycleSuitability: 0.0,
+    allowedModes: ['driving'],
   }),
   createEdge('node_airport_toll_plaza', 'node_kempegowda_airport_t2', 'Terminal 2 Approach Expressway', 'highway', 75, {
     walkSuitability: 0.1,
     cycleSuitability: 0.1,
+    allowedModes: ['driving'],
   }),
   createEdge('node_manyata_nagawara', 'node_kempegowda_airport_t2', 'Hennur / Bagalur Alternate Airport Rd (Toll-Free)', 'arterial', 54, {
     isToll: false,
@@ -313,15 +323,44 @@ export const BENGALURU_EDGES: GraphEdge[] = [
   }),
 ];
 
-export function buildBengaluruRoadGraph(): Graph {
-  const graph = new Graph();
+export function isEdgeAllowedForMode(edge: GraphEdge, mode: TravelMode): boolean {
+  if (edge.allowedModes && edge.allowedModes.length > 0) {
+    return edge.allowedModes.includes(mode);
+  }
+  if (mode === 'walking') {
+    return edge.walkSuitability > 0.1 && !edge.isToll;
+  }
+  if (mode === 'cycling') {
+    return edge.cycleSuitability > 0.1 && !edge.isToll;
+  }
+  if (mode === 'driving') {
+    return edge.roadType !== 'pedestrian';
+  }
+  return true;
+}
 
-  for (const node of BENGALURU_NODES) {
-    graph.addNode(node);
+export function buildBengaluruRoadGraph(mode?: TravelMode): Graph {
+  const graph = new Graph();
+  const activeEdges = mode
+    ? BENGALURU_EDGES.filter(e => isEdgeAllowedForMode(e, mode))
+    : BENGALURU_EDGES;
+
+  const connectedNodeIds = new Set<string>();
+  for (const edge of activeEdges) {
+    connectedNodeIds.add(edge.from);
+    connectedNodeIds.add(edge.to);
   }
 
-  for (const edge of BENGALURU_EDGES) {
-    graph.addEdge(edge, true);
+  for (const node of BENGALURU_NODES) {
+    if (!mode || connectedNodeIds.has(node.id)) {
+      graph.addNode(node);
+    }
+  }
+
+  for (const edge of activeEdges) {
+    // Only driving mode enforces one-way motorized street restrictions; pedestrians & cyclists can traverse both ways
+    const bidirectional = mode === 'driving' ? !edge.oneWay : true;
+    graph.addEdge(edge, bidirectional);
   }
 
   return graph;

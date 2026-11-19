@@ -114,13 +114,9 @@ export class Graph {
   }
 
   public size(): { nodeCount: number; edgeCount: number } {
-    let edgeCount = 0;
-    for (const edges of this.adjacencyList.values()) {
-      edgeCount += edges.length;
-    }
     return {
       nodeCount: this.nodes.size,
-      edgeCount: Math.floor(edgeCount / 2),
+      edgeCount: this.getAllEdges().length,
     };
   }
 
@@ -129,11 +125,17 @@ export class Graph {
     for (const node of this.nodes.values()) {
       newGraph.addNode({ ...node });
     }
-    for (const [from, edges] of this.adjacencyList.entries()) {
+    for (const edges of this.adjacencyList.values()) {
       for (const edge of edges) {
-        if (from < edge.to) {
-          newGraph.addEdge({ ...edge }, true);
-        }
+        newGraph.addEdge(
+          {
+            ...edge,
+            coordinates: edge.coordinates ? [...edge.coordinates] : undefined,
+            allowedModes: edge.allowedModes ? [...edge.allowedModes] : undefined,
+            transitInfo: edge.transitInfo ? { ...edge.transitInfo } : undefined,
+          },
+          false
+        );
       }
     }
     return newGraph;

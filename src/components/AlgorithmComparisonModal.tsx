@@ -8,6 +8,7 @@ import {
   ArrowRight,
   BarChart3,
   Zap,
+  ExternalLink,
 } from 'lucide-react';
 import {
   ALGORITHM_CATALOG,
@@ -25,11 +26,32 @@ interface AlgorithmComparisonModalProps {
   algoB: RoutingAlgorithmId;
   onChangeAlgoA: (id: RoutingAlgorithmId) => void;
   onChangeAlgoB: (id: RoutingAlgorithmId) => void;
+  selectedObjective: AlgorithmComparisonReport['selectedObjective'];
+  onChangeObjective: (obj: AlgorithmComparisonReport['selectedObjective']) => void;
   report: AlgorithmComparisonReport | null;
   onApplyWinner: (id: RoutingAlgorithmId) => void;
+  onOpenArena?: () => void;
 }
 
-const ALL_ALGO_IDS: RoutingAlgorithmId[] = ['dijkstra', 'bellman_ford', 'greedy_bfs'];
+const ALL_ALGO_IDS: RoutingAlgorithmId[] = [
+  'dijkstra',
+  'a_star',
+  'bellman_ford',
+  'greedy_bfs',
+  'bfs',
+];
+
+const OBJECTIVE_OPTIONS: {
+  id: AlgorithmComparisonReport['selectedObjective'];
+  label: string;
+}[] = [
+  { id: 'weighted_cost', label: 'Balanced / Optimal Weighted Route Cost' },
+  { id: 'heuristic_guided', label: 'Heuristic-Guided Efficiency (Fewer Nodes)' },
+  { id: 'shortest_distance', label: 'Shortest Physical Distance' },
+  { id: 'unweighted_min_edges', label: 'Unweighted Minimum Road Segments (Edge Count)' },
+  { id: 'greedy_exploration', label: 'Fast Greedy Discovery' },
+  { id: 'negative_weights', label: 'Negative Edge Weights / Cycle Safety' },
+];
 
 export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> = ({
   isOpen,
@@ -40,8 +62,11 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
   algoB,
   onChangeAlgoA,
   onChangeAlgoB,
+  selectedObjective,
+  onChangeObjective,
   report,
   onApplyWinner,
+  onOpenArena,
 }) => {
   if (!isOpen) return null;
 
@@ -62,7 +87,7 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
           <div>
             <div className="flex items-center gap-2 text-xs font-mono text-cyan-400">
               <BarChart3 className="w-4 h-4" />
-              <span>Algorithm Complexity & Runtime Analyzer</span>
+              <span>5-Algorithm Complexity & Runtime Analyzer</span>
             </div>
             <h2 className="text-xl font-bold text-white tracking-tight mt-1">
               Compare Routing Algorithms
@@ -81,12 +106,48 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
             )}
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl bg-slate-900/70 hover:bg-slate-800 border border-white/10 text-slate-400 hover:text-white transition-colors"
+          <div className="flex items-center gap-2">
+            {onOpenArena && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenArena();
+                }}
+                className="px-3 py-1.5 rounded-lg bg-blue-600/25 hover:bg-blue-600/40 border border-cyan-400/40 text-xs font-semibold text-cyan-200 flex items-center gap-1.5"
+              >
+                <span>Open Algorithm Arena</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl bg-slate-900/70 hover:bg-slate-800 border border-white/10 text-slate-400 hover:text-white transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Objective Selector */}
+        <div className="p-3 rounded-xl bg-slate-900/60 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-300">Evaluation Objective:</span>
+          <select
+            value={selectedObjective}
+            onChange={e =>
+              onChangeObjective(
+                e.target.value as AlgorithmComparisonReport['selectedObjective']
+              )
+            }
+            className="bg-slate-950 border border-white/15 rounded-lg px-3 py-1.5 text-xs font-semibold text-cyan-300 focus:outline-none focus:border-cyan-400"
           >
-            <X className="w-4 h-4" />
-          </button>
+            {OBJECTIVE_OPTIONS.map(opt => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -141,7 +202,7 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
                   <Trophy className="w-4 h-4" />
-                  <span>Best Algorithm Recommendation: {report.winnerName}</span>
+                  <span>Best Algorithm for Objective: {report.winnerName}</span>
                 </div>
                 <p className="text-xs text-slate-200 leading-relaxed">{report.verdictSummary}</p>
                 <ul className="space-y-1 pt-1">
@@ -155,6 +216,7 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
               </div>
 
               <button
+                type="button"
                 onClick={() => {
                   onApplyWinner(report.winnerId);
                   onClose();
@@ -181,10 +243,10 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                         : 'bg-slate-900/50 border-white/10'
                     } space-y-3`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <div>
                         <span className="text-[10px] font-mono uppercase text-slate-400">
-                          {label}
+                          {label} · {data.mainApproach}
                         </span>
                         <h3 className="text-sm font-bold text-white flex items-center gap-2">
                           <span>{data.name}</span>
@@ -196,12 +258,12 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                         </h3>
                       </div>
                       {data.optimalGuarantee ? (
-                        <span className="text-[10px] font-mono text-emerald-300 flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> Optimal
+                        <span className="text-[10px] font-mono text-emerald-300 flex items-center gap-1 shrink-0">
+                          <CheckCircle2 className="w-3 h-3" /> {data.optimalityLabel}
                         </span>
                       ) : (
-                        <span className="text-[10px] font-mono text-amber-300 flex items-center gap-1">
-                          <AlertTriangle className="w-3 h-3" /> Suboptimal Risk
+                        <span className="text-[10px] font-mono text-amber-300 flex items-center gap-1 shrink-0">
+                          <AlertTriangle className="w-3 h-3" /> {data.optimalityLabel}
                         </span>
                       )}
                     </div>
@@ -243,7 +305,7 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
 
                       <div>
                         <div className="flex justify-between text-[11px] mb-1">
-                          <span className="text-slate-400">Edges Relaxed / Explored</span>
+                          <span className="text-slate-400">Edges Explored</span>
                           <span className="font-mono font-bold text-white tabular-nums">
                             {data.edgesExplored} edges
                           </span>
@@ -279,7 +341,7 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                     </div>
 
                     <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[11px] font-mono text-slate-400">
-                      <span>Heap Ops: {data.heapOperations}</span>
+                      <span>Segments: {data.edgeHops}</span>
                       <span>Cost: {data.found ? data.totalCost : 'N/A'}</span>
                       <span>{data.distanceKm} km</span>
                     </div>
@@ -292,7 +354,7 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
               <div className="px-4 py-2.5 bg-slate-950/60 border-b border-white/10 flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
                   <Cpu className="w-4 h-4 text-cyan-400" />
-                  <span>All 3 Algorithms — Live Bengaluru Graph Benchmark</span>
+                  <span>All 5 Algorithms — Live Bengaluru Graph Benchmark</span>
                 </div>
                 <span className="text-[10px] font-mono text-slate-400">
                   Click any row to assign to B
@@ -304,14 +366,14 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                   <thead className="text-[10px] font-mono uppercase text-slate-400 bg-slate-950/40 border-b border-white/5">
                     <tr>
                       <th className="py-2.5 px-3">Algorithm</th>
+                      <th className="py-2.5 px-3">Main Approach</th>
+                      <th className="py-2.5 px-3">Optimality</th>
                       <th className="py-2.5 px-3">Time Complexity</th>
-                      <th className="py-2.5 px-3">Space</th>
                       <th className="py-2.5 px-3 text-right">Visited</th>
                       <th className="py-2.5 px-3 text-right">Edges</th>
-                      <th className="py-2.5 px-3 text-right">Heap Ops</th>
+                      <th className="py-2.5 px-3 text-right">Hops</th>
                       <th className="py-2.5 px-3 text-right">Runtime</th>
                       <th className="py-2.5 px-3 text-right">Cost</th>
-                      <th className="py-2.5 px-3 text-center">Optimal</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
@@ -332,7 +394,7 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                         >
                           <td className="py-2.5 px-3 font-semibold text-white">
                             <div className="flex items-center gap-1.5">
-                              <span>{row.name}</span>
+                              <span>{row.shortName}</span>
                               {isA && (
                                 <span className="text-[9px] font-mono px-1 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                                   A
@@ -345,11 +407,20 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                               )}
                             </div>
                           </td>
+                          <td className="py-2.5 px-3 text-slate-300 text-[11px]">
+                            {row.mainApproach}
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px]">
+                            <span
+                              className={
+                                row.optimalGuarantee ? 'text-emerald-300' : 'text-amber-300'
+                              }
+                            >
+                              {row.optimalityLabel}
+                            </span>
+                          </td>
                           <td className="py-2.5 px-3 font-mono text-cyan-300 text-[11px]">
                             {row.timeComplexity}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-400 text-[11px]">
-                            {row.spaceComplexity}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                             {row.nodesVisited}
@@ -358,20 +429,13 @@ export const AlgorithmComparisonModal: React.FC<AlgorithmComparisonModalProps> =
                             {row.edgesExplored}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                            {row.heapOperations}
+                            {row.edgeHops}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono text-emerald-400 tabular-nums">
                             {row.executionTimeMs} ms
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                             {row.found ? row.totalCost : '∞'}
-                          </td>
-                          <td className="py-2.5 px-3 text-center">
-                            {row.optimalGuarantee ? (
-                              <span className="text-emerald-400 font-mono text-[10px]">Yes</span>
-                            ) : (
-                              <span className="text-amber-400 font-mono text-[10px]">No</span>
-                            )}
                           </td>
                         </tr>
                       );

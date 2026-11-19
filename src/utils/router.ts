@@ -5,9 +5,13 @@ export type AppRoutePath =
   | '/login'
   | '/register'
   | '/dashboard'
+  | '/plan'
   | '/explore'
+  | '/favourites'
+  | '/compare'
   | '/visualizer'
   | '/saved'
+  | '/profile'
   | '/about';
 
 const PATH_CHANGE_EVENT = 'pathwise:navigate';
@@ -19,9 +23,13 @@ export function normalizeAppPath(pathname: string): AppRoutePath {
     case '/login':
     case '/register':
     case '/dashboard':
+    case '/plan':
     case '/explore':
+    case '/favourites':
+    case '/compare':
     case '/visualizer':
     case '/saved':
+    case '/profile':
     case '/about':
       return clean;
     default:
@@ -32,9 +40,13 @@ export function normalizeAppPath(pathname: string): AppRoutePath {
 export function isProtectedPath(path: AppRoutePath): boolean {
   return (
     path === '/dashboard' ||
+    path === '/plan' ||
     path === '/explore' ||
+    path === '/favourites' ||
+    path === '/compare' ||
     path === '/visualizer' ||
     path === '/saved' ||
+    path === '/profile' ||
     path === '/about'
   );
 }

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Place } from '../utils/types.ts';
-import { MapPin, Navigation, Star, X, ArrowRight } from 'lucide-react';
+import { MapPin, Navigation, Star, X, ArrowRight, Heart } from 'lucide-react';
 
 interface PlaceCardProps {
   place: Place;
@@ -8,6 +8,8 @@ interface PlaceCardProps {
   onSetAsSource: (place: Place) => void;
   onSetAsDestination: (place: Place) => void;
   onNavigateHere: (place: Place) => void;
+  isFavourite?: boolean;
+  onToggleFavourite?: (place: Place) => void;
 }
 
 export const PlaceCard: React.FC<PlaceCardProps> = ({
@@ -16,23 +18,44 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
   onSetAsSource,
   onSetAsDestination,
   onNavigateHere,
+  isFavourite = false,
+  onToggleFavourite,
 }) => {
   return (
     <div className="glass-panel rounded-2xl p-4 shadow-2xl border border-cyan-500/30 w-80 max-w-[calc(100vw-2rem)] text-slate-100 animate-in fade-in zoom-in-95 duration-200">
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <span className="text-[10px] font-semibold tracking-wider text-cyan-400 uppercase">
             {place.categoryLabel}
           </span>
-          <h3 className="text-base font-bold text-white leading-tight mt-0.5">{place.name}</h3>
+          <h3 className="text-base font-bold text-white leading-tight mt-0.5 truncate">
+            {place.name}
+          </h3>
         </div>
-        <button
-          onClick={onClose}
-          className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {onToggleFavourite && (
+            <button
+              type="button"
+              onClick={() => onToggleFavourite(place)}
+              title={isFavourite ? 'Saved in Favourites (click to remove)' : 'Add to Favourites'}
+              className={`p-1.5 rounded-lg border transition-colors ${
+                isFavourite
+                  ? 'bg-rose-500/20 border-rose-400/50 text-rose-400'
+                  : 'bg-slate-900/60 border-white/10 text-slate-400 hover:text-rose-300 hover:border-rose-400/40'
+              }`}
+            >
+              <Heart className={`w-3.5 h-3.5 ${isFavourite ? 'fill-rose-400' : ''}`} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Address & Meta */}
@@ -67,6 +90,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
       {/* Action Buttons */}
       <div className="grid grid-cols-2 gap-2 mt-3 pt-2 border-t border-white/5">
         <button
+          type="button"
           onClick={() => onSetAsSource(place)}
           className="px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 border border-white/5"
         >
@@ -74,6 +98,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
         </button>
 
         <button
+          type="button"
           onClick={() => onSetAsDestination(place)}
           className="px-3 py-2 rounded-lg bg-blue-600/30 hover:bg-blue-600/50 text-cyan-300 hover:text-cyan-200 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 border border-cyan-400/30"
         >
@@ -81,7 +106,23 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
         </button>
       </div>
 
+      {onToggleFavourite && (
+        <button
+          type="button"
+          onClick={() => onToggleFavourite(place)}
+          className={`w-full mt-2 py-1.5 px-3 rounded-lg border text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
+            isFavourite
+              ? 'bg-rose-500/15 border-rose-400/40 text-rose-300 hover:bg-rose-500/25'
+              : 'bg-slate-900/70 border-white/10 text-slate-200 hover:border-rose-400/40 hover:text-rose-300'
+          }`}
+        >
+          <Heart className={`w-3.5 h-3.5 ${isFavourite ? 'fill-rose-400' : ''}`} />
+          <span>{isFavourite ? 'Saved in Favourites' : 'Add to Favourites'}</span>
+        </button>
+      )}
+
       <button
+        type="button"
         onClick={() => onNavigateHere(place)}
         className="w-full mt-2 py-2 px-3 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white text-xs font-bold shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center gap-1.5"
       >

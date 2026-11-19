@@ -32,9 +32,36 @@ export interface PasswordResetEntry {
   expiresAt: number;
 }
 
+export type FavouriteCategory =
+  | 'Home'
+  | 'College / University'
+  | 'Workplace'
+  | 'Frequently Visited'
+  | 'Other';
+
+export const ALLOWED_FAVOURITE_CATEGORIES: FavouriteCategory[] = [
+  'Home',
+  'College / University',
+  'Workplace',
+  'Frequently Visited',
+  'Other',
+];
+
+export interface FavouritePlaceRecord {
+  favourite_id: string;
+  user_id: string;
+  place_name: string;
+  latitude: number;
+  longitude: number;
+  address: string;
+  category: FavouriteCategory;
+  created_at: string;
+}
+
 export interface UserSavedData {
   savedPlaces: unknown[];
   savedRoutes: unknown[];
+  recentDestinations?: unknown[];
 }
 
 interface AuthStoreFile {
@@ -43,6 +70,7 @@ interface AuthStoreFile {
   sessions: StoredSession[];
   passwordResets: PasswordResetEntry[];
   userData: Record<string, UserSavedData>;
+  favouritePlaces: FavouritePlaceRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -61,6 +89,7 @@ function ensureStoreLoaded(): AuthStoreFile {
       sessions: [],
       passwordResets: [],
       userData: {},
+      favouritePlaces: [],
     };
     fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), 'utf-8');
     return initial;
@@ -78,6 +107,7 @@ function ensureStoreLoaded(): AuthStoreFile {
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
       passwordResets: Array.isArray(parsed.passwordResets) ? parsed.passwordResets : [],
       userData: parsed.userData && typeof parsed.userData === 'object' ? parsed.userData : {},
+      favouritePlaces: Array.isArray(parsed.favouritePlaces) ? parsed.favouritePlaces : [],
     };
     // Prune expired sessions and resets on load
     const now = Date.now();
@@ -91,6 +121,7 @@ function ensureStoreLoaded(): AuthStoreFile {
       sessions: [],
       passwordResets: [],
       userData: {},
+      favouritePlaces: [],
     };
     fs.writeFileSync(STORE_PATH, JSON.stringify(fallback, null, 2), 'utf-8');
     return fallback;
@@ -411,6 +442,216 @@ export function setUserSavedData(userId: string, data: UserSavedData): void {
   store.userData[userId] = {
     savedPlaces: Array.isArray(data.savedPlaces) ? data.savedPlaces.slice(0, 100) : [],
     savedRoutes: Array.isArray(data.savedRoutes) ? data.savedRoutes.slice(0, 100) : [],
+    recentDestinations: Array.isArray(data.recentDestinations)
+      ? data.recentDestinations.slice(0, 20)
+      : store.userData[userId]?.recentDestinations || [],
   };
   persistStore();
+}
+
+function isValidFavouriteCategory(val: unknown): val is FavouriteCategory {
+  return typeof val === 'string' && (ALLOWED_FAVOURITE_CATEGORIES as string[]).includes(val);
+}
+
+function isNearSameLocation(
+  latA: number,
+  lngA: number,
+  latB: number,
+  lngB: number
+): boolean {
+  // Roughly ~35m tolerance at Bengaluru latitude
+  return Math.abs(latA - latB) < 0.00035 && Math.abs(lngA - lngB) < 0.00035;
+}
+
+export function getUserFavouritePlaces(userId: string): FavouritePlaceRecord[] {
+  return store.favouritePlaces
+    .filter(f => f.user_id === userId)
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+}
+
+export function createFavouritePlace(
+  userId: string,
+  input: {
+    place_name?: unknown;
+    latitude?: unknown;
+    longitude?: unknown;
+    address?: unknown;
+    category?: unknown;
+  }
+):
+  | { ok: true; favourite: FavouritePlaceRecord }
+  | { ok: false; status: number; error: string } {
+  const placeName = typeof input.place_name === 'string' ? input.place_name.trim() : '';
+  const address = typeof input.address === 'string' ? input.address.trim() : '';
+  const latitude = typeof input.latitude === 'number' ? input.latitude : Number(input.latitude);
+  const longitude = typeof input.longitude === 'number' ? input.longitude : Number(input.longitude);
+  const category: FavouriteCategory = isValidFavouriteCategory(input.category)
+    ? input.category
+    : 'Frequently Visited';
+
+  if (placeName.length < 2 || placeName.length > 120) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Place name must be between 2 and 120 characters.',
+    };
+  }
+
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    return { ok: false, status: 400, error: 'Valid latitude is required.' };
+  }
+
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    return { ok: false, status: 400, error: 'Valid longitude is required.' };
+  }
+
+  if (address.length > 260) {
+    return { ok: false, status: 400, error: 'Address must be under 260 characters.' };
+  }
+
+  if (input.category !== undefined && !isValidFavouriteCategory(input.category)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Invalid category. Choose one of: ${ALLOWED_FAVOURITE_CATEGORIES.join(', ')}.`,
+    };
+  }
+
+  const normalizedName = placeName.toLowerCase();
+  const userFavs = store.favouritePlaces.filter(f => f.user_id === userId);
+  const duplicate = userFavs.find(
+    f =>
+      f.place_name.trim().toLowerCase() === normalizedName ||
+      isNearSameLocation(f.latitude, f.longitude, latitude, longitude)
+  );
+
+  if (duplicate) {
+    return {
+      ok: false,
+      status: 409,
+      error: `"${duplicate.place_name}" is already saved in your favourite places.`,
+    };
+  }
+
+  const record: FavouritePlaceRecord = {
+    favourite_id: `fav_${crypto.randomUUID()}`,
+    user_id: userId,
+    place_name: placeName,
+    latitude: Number(latitude.toFixed(6)),
+    longitude: Number(longitude.toFixed(6)),
+    address: address || 'Bengaluru, Karnataka',
+    category,
+    created_at: new Date().toISOString(),
+  };
+
+  store.favouritePlaces.push(record);
+  persistStore();
+  return { ok: true, favourite: record };
+}
+
+export function updateFavouritePlace(
+  userId: string,
+  favouriteId: string,
+  input: {
+    place_name?: unknown;
+    address?: unknown;
+    category?: unknown;
+  }
+):
+  | { ok: true; favourite: FavouritePlaceRecord }
+  | { ok: false; status: number; error: string } {
+  const index = store.favouritePlaces.findIndex(
+    f => f.favourite_id === favouriteId && f.user_id === userId
+  );
+
+  if (index === -1) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'Favourite place not found for this account.',
+    };
+  }
+
+  const existing = store.favouritePlaces[index];
+  let nextName = existing.place_name;
+  let nextAddress = existing.address;
+  let nextCategory = existing.category;
+
+  if (input.place_name !== undefined) {
+    const trimmed = typeof input.place_name === 'string' ? input.place_name.trim() : '';
+    if (trimmed.length < 2 || trimmed.length > 120) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Place name must be between 2 and 120 characters.',
+      };
+    }
+    const duplicateName = store.favouritePlaces.find(
+      f =>
+        f.user_id === userId &&
+        f.favourite_id !== favouriteId &&
+        f.place_name.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (duplicateName) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Another favourite named "${duplicateName.place_name}" already exists.`,
+      };
+    }
+    nextName = trimmed;
+  }
+
+  if (input.address !== undefined) {
+    const trimmedAddr = typeof input.address === 'string' ? input.address.trim() : '';
+    if (trimmedAddr.length > 260) {
+      return { ok: false, status: 400, error: 'Address must be under 260 characters.' };
+    }
+    if (trimmedAddr.length > 0) {
+      nextAddress = trimmedAddr;
+    }
+  }
+
+  if (input.category !== undefined) {
+    if (!isValidFavouriteCategory(input.category)) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Invalid category. Choose one of: ${ALLOWED_FAVOURITE_CATEGORIES.join(', ')}.`,
+      };
+    }
+    nextCategory = input.category;
+  }
+
+  const updated: FavouritePlaceRecord = {
+    ...existing,
+    place_name: nextName,
+    address: nextAddress,
+    category: nextCategory,
+  };
+
+  store.favouritePlaces[index] = updated;
+  persistStore();
+  return { ok: true, favourite: updated };
+}
+
+export function deleteFavouritePlace(
+  userId: string,
+  favouriteId: string
+): { ok: true } | { ok: false; status: number; error: string } {
+  const index = store.favouritePlaces.findIndex(
+    f => f.favourite_id === favouriteId && f.user_id === userId
+  );
+
+  if (index === -1) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'Favourite place not found for this account.',
+    };
+  }
+
+  store.favouritePlaces.splice(index, 1);
+  persistStore();
+  return { ok: true };
 }

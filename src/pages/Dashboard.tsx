@@ -6,6 +6,7 @@ import {
   RouteResult,
   RoutingAlgorithmId,
   SavedRoute,
+  TravelMode,
 } from '../utils/types.ts';
 import { BENGALURU_PLACES } from '../data/bengaluruPlaces.ts';
 import { getDefaultPreferences } from '../algorithms/costFunction.ts';
@@ -21,6 +22,14 @@ interface DashboardProps {
   onDestinationChange: (place: Place | null) => void;
   savedRoutes: SavedRoute[];
   onSaveRoute: (route: SavedRoute) => void;
+  useGoogleMaps?: boolean;
+  initialTravelMode?: TravelMode;
+  initialAlgorithm?: RoutingAlgorithmId;
+  onTravelModeSynced?: () => void;
+  isFavouritePlace?: (place: Place) => boolean;
+  onToggleFavouritePlace?: (place: Place) => void;
+  onRecordRecentDestination?: (place: Place) => void;
+  onOpenArena?: () => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -30,11 +39,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDestinationChange,
   savedRoutes,
   onSaveRoute,
+  useGoogleMaps = false,
+  initialTravelMode,
+  initialAlgorithm,
+  onTravelModeSynced,
+  isFavouritePlace,
+  onToggleFavouritePlace,
+  onRecordRecentDestination,
+  onOpenArena,
 }) => {
   const [preferences, setPreferences] = useState<RoutePreferences>(
-    getDefaultPreferences('balanced', 'driving')
+    getDefaultPreferences('balanced', initialTravelMode || 'driving')
   );
-  const [preferredAlgorithm, setPreferredAlgorithm] = useState<RoutingAlgorithmId>('dijkstra');
+  const [preferredAlgorithm, setPreferredAlgorithm] = useState<RoutingAlgorithmId>(
+    initialAlgorithm || 'a_star'
+  );
   const [routes, setRoutes] = useState<RouteResult[]>([]);
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const [isCalculating, setIsCalculating] = useState(false);
@@ -44,8 +63,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [showTraffic, setShowTraffic] = useState(true);
   const [trafficTick, setTrafficTick] = useState(0);
   const [isCompareOpen, setIsCompareOpen] = useState(false);
-  const [compareAlgoA, setCompareAlgoA] = useState<RoutingAlgorithmId>('dijkstra');
-  const [compareAlgoB, setCompareAlgoB] = useState<RoutingAlgorithmId>('bellman_ford');
+  const [compareAlgoA, setCompareAlgoA] = useState<RoutingAlgorithmId>('a_star');
+  const [compareAlgoB, setCompareAlgoB] = useState<RoutingAlgorithmId>('dijkstra');
+  const [compareObjective, setCompareObjective] =
+    useState<AlgorithmComparisonReport['selectedObjective']>('weighted_cost');
+
+  useEffect(() => {
+    if (initialTravelMode) {
+      const profile =
+        initialTravelMode === 'walking'
+          ? 'walking'
+          : initialTravelMode === 'cycling'
+          ? 'cycling'
+          : initialTravelMode === 'transit'
+          ? 'transit'
+          : 'balanced';
+      setPreferences(getDefaultPreferences(profile, initialTravelMode));
+      onTravelModeSynced?.();
+    }
+  }, [initialTravelMode, onTravelModeSynced]);
+
+  useEffect(() => {
+    if (initialAlgorithm) {
+      setPreferredAlgorithm(initialAlgorithm);
+    }
+  }, [initialAlgorithm]);
 
   useEffect(() => {
     if (!source && !destination) {
@@ -71,7 +113,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   }, []);
 
-  const runLiveCalculation = (src: Place, dst: Place, prefs: RoutePreferences, algo: RoutingAlgorithmId) => {
+  useEffect(() => {
+    if (destination && onRecordRecentDestination) {
+      onRecordRecentDestination(destination);
+    }
+  }, [destination?.id, destination?.name]);
+
+  const runLiveCalculation = (
+    src: Place,
+    dst: Place,
+    prefs: RoutePreferences,
+    algo: RoutingAlgorithmId
+  ) => {
     try {
       const computed = calculateRoutes(src, dst, prefs, algo);
       if (computed.length === 0) {
@@ -104,7 +157,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setIsCalculating(false);
   };
 
-  // Recompute immediately whenever weights, traffic preferences, algorithm, endpoints, or live traffic ticks change
   useEffect(() => {
     if (source && destination) {
       runLiveCalculation(source, destination, preferences, preferredAlgorithm);
@@ -129,12 +181,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
         destination,
         preferences,
         compareAlgoA,
-        compareAlgoB
+        compareAlgoB,
+        compareObjective
       );
     } catch {
       return null;
     }
-  }, [isCompareOpen, source, destination, preferences, compareAlgoA, compareAlgoB]);
+  }, [isCompareOpen, source, destination, preferences, compareAlgoA, compareAlgoB, compareObjective]);
 
   const handleSaveRoute = (route: RouteResult) => {
     if (!source || !destination) return;
@@ -170,6 +223,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
         onToggleTraffic={handleToggleTraffic}
         travelMode={preferences.travelMode}
         onTrafficRefresh={handleTrafficRefresh}
+        useGoogleMaps={useGoogleMaps}
+        isFavouritePlace={isFavouritePlace}
+        onToggleFavouritePlace={onToggleFavouritePlace}
       />
 
       <SearchPanel
@@ -193,6 +249,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         savedRouteIds={savedRouteIds}
         error={error}
         onClearError={() => setError(null)}
+        isFavouritePlace={isFavouritePlace}
+        onToggleFavouritePlace={onToggleFavouritePlace}
       />
 
       <AlgorithmComparisonModal
@@ -204,8 +262,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
         algoB={compareAlgoB}
         onChangeAlgoA={setCompareAlgoA}
         onChangeAlgoB={setCompareAlgoB}
+        selectedObjective={compareObjective}
+        onChangeObjective={setCompareObjective}
         report={comparisonReport}
         onApplyWinner={winnerId => setPreferredAlgorithm(winnerId)}
+        onOpenArena={onOpenArena}
       />
     </div>
   );

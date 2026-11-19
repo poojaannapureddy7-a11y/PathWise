@@ -3,14 +3,18 @@ import express from 'express';
 import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
 import {
+  createFavouritePlace,
   createPasswordResetCode,
+  deleteFavouritePlace,
   getUserBySessionToken,
+  getUserFavouritePlaces,
   getUserSavedData,
   loginUser,
   registerUser,
   resetPasswordWithCode,
   revokeSessionToken,
   setUserSavedData,
+  updateFavouritePlace,
   validateLoginInput,
   validateRegistrationInput,
   type PublicUser,
@@ -198,7 +202,7 @@ async function startServer() {
     res.json({ ok: true, message: 'Password updated successfully. You can now log in.' });
   });
 
-  // Protected user saved places & routes
+  // Protected user saved places, recent destinations & routes
   app.get('/api/user/data', requireAuth, (req: AuthenticatedRequest, res) => {
     const data = getUserSavedData(req.authUser!.id);
     res.json({ data });
@@ -207,10 +211,47 @@ async function startServer() {
   app.put('/api/user/data', requireAuth, (req: AuthenticatedRequest, res) => {
     const savedPlaces = req.body?.savedPlaces;
     const savedRoutes = req.body?.savedRoutes;
+    const recentDestinations = req.body?.recentDestinations;
     setUserSavedData(req.authUser!.id, {
       savedPlaces: Array.isArray(savedPlaces) ? savedPlaces : [],
       savedRoutes: Array.isArray(savedRoutes) ? savedRoutes : [],
+      recentDestinations: Array.isArray(recentDestinations) ? recentDestinations : undefined,
     });
+    res.json({ ok: true });
+  });
+
+  // Protected Favourite Places CRUD (FAVOURITE_PLACES)
+  app.get('/api/favourites', requireAuth, (req: AuthenticatedRequest, res) => {
+    const favourites = getUserFavouritePlaces(req.authUser!.id);
+    res.json({ favourites });
+  });
+
+  app.post('/api/favourites', requireAuth, (req: AuthenticatedRequest, res) => {
+    const result = createFavouritePlace(req.authUser!.id, req.body || {});
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ favourite: result.favourite });
+  });
+
+  app.patch('/api/favourites/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const favouriteId = typeof req.params.id === 'string' ? req.params.id : '';
+    const result = updateFavouritePlace(req.authUser!.id, favouriteId, req.body || {});
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ favourite: result.favourite });
+  });
+
+  app.delete('/api/favourites/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const favouriteId = typeof req.params.id === 'string' ? req.params.id : '';
+    const result = deleteFavouritePlace(req.authUser!.id, favouriteId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
     res.json({ ok: true });
   });
 

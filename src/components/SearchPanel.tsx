@@ -14,6 +14,8 @@ import {
   BarChart3,
   Cpu,
   TrafficCone,
+  Heart,
+  Info,
 } from 'lucide-react';
 import {
   ALGORITHM_CATALOG,
@@ -49,9 +51,17 @@ interface SearchPanelProps {
   savedRouteIds: Set<string>;
   error: string | null;
   onClearError: () => void;
+  isFavouritePlace?: (place: Place) => boolean;
+  onToggleFavouritePlace?: (place: Place) => void;
 }
 
-const ALGO_OPTIONS: RoutingAlgorithmId[] = ['dijkstra', 'bellman_ford', 'greedy_bfs'];
+const ALGO_OPTIONS: RoutingAlgorithmId[] = [
+  'dijkstra',
+  'a_star',
+  'bellman_ford',
+  'greedy_bfs',
+  'bfs',
+];
 
 export const SearchPanel: React.FC<SearchPanelProps> = ({
   source,
@@ -74,6 +84,8 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
   savedRouteIds,
   error,
   onClearError,
+  isFavouritePlace,
+  onToggleFavouritePlace,
 }) => {
   const [sourceQuery, setSourceQuery] = useState(source?.name || '');
   const [destQuery, setDestQuery] = useState(destination?.name || '');
@@ -136,13 +148,28 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
   };
 
   const handleTravelMode = (mode: TravelMode) => {
-    onPreferencesChange({
-      ...preferences,
-      travelMode: mode,
-    });
+    if (mode === 'transit') {
+      onPreferencesChange(getDefaultPreferences('transit', 'transit'));
+      return;
+    }
+    if (mode === 'walking') {
+      onPreferencesChange(getDefaultPreferences('walking', 'walking'));
+      return;
+    }
+    if (mode === 'cycling') {
+      onPreferencesChange(getDefaultPreferences('cycling', 'cycling'));
+      return;
+    }
+    onPreferencesChange(
+      getDefaultPreferences(
+        preferences.profile === 'transit' ? 'balanced' : preferences.profile,
+        mode
+      )
+    );
   };
 
   const handleQuickLessTraffic = () => {
+    if (preferences.travelMode === 'walking') return;
     if (preferences.preferLessTraffic) {
       onPreferencesChange(getDefaultPreferences('balanced', preferences.travelMode));
     } else {
@@ -154,10 +181,12 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     { id: 'driving', label: 'Driving', icon: <Car className="w-4 h-4" /> },
     { id: 'cycling', label: 'Cycling', icon: <Bike className="w-4 h-4" /> },
     { id: 'walking', label: 'Walking', icon: <Footprints className="w-4 h-4" /> },
-    { id: 'transit', label: 'Transit', icon: <Train className="w-4 h-4" /> },
+    { id: 'transit', label: 'Public Transport (Simulated Metro/BMTC)', icon: <Train className="w-4 h-4" /> },
   ];
 
   const activeAlgoInfo = ALGORITHM_CATALOG[preferredAlgorithm];
+  const srcFav = source && isFavouritePlace ? isFavouritePlace(source) : false;
+  const dstFav = destination && isFavouritePlace ? isFavouritePlace(destination) : false;
 
   return (
     <div className="absolute left-16 top-4 z-20 w-[420px] max-w-[calc(100vw-5rem)] pointer-events-auto flex flex-col gap-3">
@@ -171,7 +200,9 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
             <div>
               <h2 className="text-sm font-bold tracking-tight text-white">Plan Route</h2>
               <span className="text-[10px] text-slate-400 font-mono">
-                Bengaluru Live Traffic Graph
+                {preferences.travelMode === 'transit'
+                  ? 'Simulated Bengaluru Metro & BMTC'
+                  : 'Bengaluru Road & Traffic Graph'}
               </span>
             </div>
           </div>
@@ -182,6 +213,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
               return (
                 <button
                   key={tm.id}
+                  type="button"
                   onClick={() => handleTravelMode(tm.id)}
                   title={tm.label}
                   className={`p-1.5 rounded-lg transition-colors ${
@@ -213,8 +245,21 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 onFocus={() => setActiveInput('source')}
                 className="bg-transparent text-xs text-white placeholder-slate-400 focus:outline-none w-full"
               />
+              {source && onToggleFavouritePlace && (
+                <button
+                  type="button"
+                  onClick={() => onToggleFavouritePlace(source)}
+                  title={srcFav ? 'Remove start from Favourites' : 'Save start to Favourites'}
+                  className={`p-0.5 transition-colors ${
+                    srcFav ? 'text-rose-400' : 'text-slate-400 hover:text-rose-300'
+                  }`}
+                >
+                  <Heart className={`w-3.5 h-3.5 ${srcFav ? 'fill-rose-400' : ''}`} />
+                </button>
+              )}
               {sourceQuery && (
                 <button
+                  type="button"
                   onClick={() => {
                     setSourceQuery('');
                     onSourceChange(null);
@@ -225,6 +270,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 </button>
               )}
               <button
+                type="button"
                 onClick={() => onSetPickMode(pickMode === 'source' ? 'none' : 'source')}
                 title="Select start point directly on map"
                 className={`p-1 rounded-md text-[11px] font-semibold transition-colors flex items-center gap-1 shrink-0 ${
@@ -243,6 +289,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 {sourceSuggestions.map(p => (
                   <button
                     key={p.id}
+                    type="button"
                     onClick={() => handleSelectSource(p)}
                     className="w-full text-left p-2.5 hover:bg-blue-600/20 rounded-lg flex items-start gap-2.5 transition-colors"
                   >
@@ -259,6 +306,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
 
           <div className="flex justify-end -my-1 pr-4 relative z-10">
             <button
+              type="button"
               onClick={handleSwap}
               title="Swap Start and Destination"
               className="p-1 rounded-full bg-slate-800 border border-white/10 hover:border-cyan-400/50 text-slate-400 hover:text-cyan-400 shadow transition-colors"
@@ -281,8 +329,21 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 onFocus={() => setActiveInput('destination')}
                 className="bg-transparent text-xs text-white placeholder-slate-400 focus:outline-none w-full"
               />
+              {destination && onToggleFavouritePlace && (
+                <button
+                  type="button"
+                  onClick={() => onToggleFavouritePlace(destination)}
+                  title={dstFav ? 'Remove destination from Favourites' : 'Save destination to Favourites'}
+                  className={`p-0.5 transition-colors ${
+                    dstFav ? 'text-rose-400' : 'text-slate-400 hover:text-rose-300'
+                  }`}
+                >
+                  <Heart className={`w-3.5 h-3.5 ${dstFav ? 'fill-rose-400' : ''}`} />
+                </button>
+              )}
               {destQuery && (
                 <button
+                  type="button"
                   onClick={() => {
                     setDestQuery('');
                     onDestinationChange(null);
@@ -293,6 +354,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 </button>
               )}
               <button
+                type="button"
                 onClick={() => onSetPickMode(pickMode === 'destination' ? 'none' : 'destination')}
                 title="Select destination directly on map"
                 className={`p-1 rounded-md text-[11px] font-semibold transition-colors flex items-center gap-1 shrink-0 ${
@@ -311,6 +373,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
                 {destSuggestions.map(p => (
                   <button
                     key={p.id}
+                    type="button"
                     onClick={() => handleSelectDestination(p)}
                     className="w-full text-left p-2.5 hover:bg-blue-600/20 rounded-lg flex items-start gap-2.5 transition-colors"
                   >
@@ -333,6 +396,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
               Click anywhere on the map to set {pickMode === 'source' ? 'start' : 'destination'}
             </span>
             <button
+              type="button"
               onClick={() => onSetPickMode('none')}
               className="text-[10px] underline hover:text-white"
             >
@@ -347,7 +411,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
               <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
               {error}
             </span>
-            <button onClick={onClearError} className="p-0.5 text-red-400 hover:text-white">
+            <button type="button" onClick={onClearError} className="p-0.5 text-red-400 hover:text-white">
               <X className="w-3 h-3" />
             </button>
           </div>
@@ -365,13 +429,14 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
               >
                 {ALGO_OPTIONS.map(id => (
                   <option key={id} value={id}>
-                    {ALGORITHM_CATALOG[id].name} ({ALGORITHM_CATALOG[id].timeComplexity})
+                    {ALGORITHM_CATALOG[id].shortName} — {ALGORITHM_CATALOG[id].timeComplexity}
                   </option>
                 ))}
               </select>
             </div>
 
             <button
+              type="button"
               onClick={onOpenComparison}
               disabled={!source || !destination}
               className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-40 transition-colors shrink-0"
@@ -381,11 +446,35 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
             </button>
           </div>
 
+          {preferredAlgorithm === 'bfs' && (
+            <div className="p-2 rounded-lg bg-amber-950/40 border border-amber-500/30 text-[10px] text-amber-200 flex items-start gap-1.5">
+              <Info className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                Unweighted BFS minimizes road segments (edges) level-by-level; distance, time, and traffic weights are ignored.
+              </span>
+            </div>
+          )}
+
+          {preferences.travelMode === 'transit' && (
+            <div className="p-2 rounded-lg bg-blue-950/40 border border-cyan-500/30 text-[10px] text-cyan-200 flex items-start gap-1.5">
+              <Train className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+              <span>
+                Using Simulated Sample Bengaluru Namma Metro & BMTC schedules (includes wait time, transfers & fare estimate).
+              </span>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2">
             <button
+              type="button"
               onClick={handleQuickLessTraffic}
-              title="Prioritize corridors with less traffic congestion"
-              className={`flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-colors ${
+              disabled={preferences.travelMode === 'walking' || preferredAlgorithm === 'bfs'}
+              title={
+                preferences.travelMode === 'walking'
+                  ? 'Traffic avoidance does not apply to pedestrian walkways'
+                  : 'Prioritize corridors with less traffic congestion'
+              }
+              className={`flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                 preferences.preferLessTraffic
                   ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 shadow-sm shadow-emerald-500/15'
                   : 'bg-slate-900/40 border-white/10 text-slate-300 hover:text-white'
@@ -398,11 +487,12 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
             <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
               <span className="text-[10px] text-slate-400 uppercase">Mode:</span>
               <span className="font-semibold capitalize text-cyan-400 font-mono">
-                {preferences.profile.replace('_', ' ')}
+                {preferences.travelMode}
               </span>
             </div>
 
             <button
+              type="button"
               onClick={() => setShowPreferences(!showPreferences)}
               className={`flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg border transition-colors ${
                 showPreferences
@@ -428,6 +518,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
         )}
 
         <button
+          type="button"
           onClick={onCalculateRoute}
           disabled={isCalculating || !source || !destination}
           className={`w-full mt-3 py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-lg flex items-center justify-center gap-2 ${
@@ -464,7 +555,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
               isSelected={selectedRouteIndex === idx}
               onSelect={() => onSelectRouteIndex(idx)}
               onSave={onSaveRoute}
-              isSaved={savedRouteIds.has(route.id)}
+              isSaved={savedRouteIds.has(`${source?.name} → ${destination?.name}`)}
             />
           ))}
         </div>

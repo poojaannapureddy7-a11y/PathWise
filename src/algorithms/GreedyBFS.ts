@@ -1,7 +1,6 @@
 import { Graph } from './Graph.ts';
 import { MinHeap } from './MinHeap.ts';
-import { calculateEdgeCost } from './costFunction.ts';
-import { haversineDistanceKm } from '../utils/geoUtils.ts';
+import { calculateAdmissibleHeuristic, calculateEdgeCost } from './costFunction.ts';
 import { RoutePreferences, VisualizerStep } from '../utils/types.ts';
 
 export interface GreedyBFSResult {
@@ -16,24 +15,6 @@ export interface GreedyBFSResult {
   steps?: VisualizerStep[];
 }
 
-function calculateStraightLineHeuristic(
-  nodeId: string,
-  targetNodeId: string,
-  graph: Graph,
-  prefs: RoutePreferences
-): number {
-  const node = graph.getNode(nodeId);
-  const target = graph.getNode(targetNodeId);
-  if (!node || !target) return 0;
-
-  const straightLineKm = haversineDistanceKm(
-    { lat: node.lat, lng: node.lng },
-    { lat: target.lat, lng: target.lng }
-  );
-
-  return straightLineKm * Math.max(0.1, prefs.distanceWeight);
-}
-
 export function runGreedyBFS(
   graph: Graph,
   startNodeId: string,
@@ -45,7 +26,7 @@ export function runGreedyBFS(
   } = {}
 ): GreedyBFSResult {
   const startTime = performance.now();
-  const openSet = new MinHeap<string>();
+  const openSet = new MinHeap<{ g: number; h: number }>();
   const gScore = new Map<string, number>();
   const parents = new Map<string, string | null>();
   const closedSet = new Set<string>();
@@ -59,9 +40,22 @@ export function runGreedyBFS(
     parents.set(node.id, null);
   }
 
-  const h0 = calculateStraightLineHeuristic(startNodeId, targetNodeId, graph, prefs);
+  const h0 = calculateAdmissibleHeuristic(startNodeId, targetNodeId, graph, prefs);
   gScore.set(startNodeId, 0);
-  openSet.insert({ id: startNodeId, priority: h0 });
+  openSet.insert({ id: startNodeId, priority: h0, data: { g: 0, h: h0 } });
+
+  const buildFrontierDetails = () =>
+    openSet
+      .toArray()
+      .slice()
+      .sort((a, b) => a.priority - b.priority)
+      .slice(0, 8)
+      .map(el => ({
+        id: el.id,
+        priority: Number(el.priority.toFixed(2)),
+        g: el.data ? Number(el.data.g.toFixed(2)) : undefined,
+        h: Number(el.priority.toFixed(2)),
+      }));
 
   if (options.recordSteps) {
     steps.push({
@@ -70,12 +64,14 @@ export function runGreedyBFS(
       currentNodeId: startNodeId,
       tentativeDistance: 0,
       heuristic: h0,
-      explanation: `Initialized Greedy Best-First Search. Priority depends strictly on heuristic h(n)=${h0.toFixed(2)} toward destination.`,
+      explanation: `Initialized Greedy Best-First Search. Priority depends strictly on heuristic h(n)=${h0.toFixed(2)} toward destination (ignores accumulated path cost g(n)).`,
       visitedNodes: [],
       frontierNodes: [startNodeId],
+      frontierDetails: buildFrontierDetails(),
       tentativeDistances: { [startNodeId]: 0 },
       parentMap: {},
       heapOperations: openSet.stats.insertCount,
+      dataStructureLabel: 'Binary Min-Heap (ordered purely by h(n))',
     });
   }
 
@@ -99,12 +95,19 @@ export function runGreedyBFS(
         currentNodeId: u,
         tentativeDistance: currentG,
         heuristic: minElem.priority,
-        explanation: `Selected "${uNode?.name || u}" purely by lowest heuristic h(n)=${minElem.priority.toFixed(2)} (accumulated g=${currentG.toFixed(2)}).`,
+        explanation: `Selecting "${uNode?.name || u}" with the lowest heuristic estimate h(n)=${minElem.priority.toFixed(2)} (accumulated g=${currentG.toFixed(2)}).`,
         visitedNodes: Array.from(closedSet),
         frontierNodes: openSet.toArray().map(h => h.id),
+        frontierDetails: buildFrontierDetails(),
         tentativeDistances: Object.fromEntries(gScore),
-        parentMap: Object.fromEntries(Array.from(parents.entries()).filter(([, p]) => p !== null) as [string, string][]),
-        heapOperations: openSet.stats.insertCount + openSet.stats.extractCount + openSet.stats.decreaseKeyCount,
+        parentMap: Object.fromEntries(
+          Array.from(parents.entries()).filter(([, p]) => p !== null) as [string, string][]
+        ),
+        heapOperations:
+          openSet.stats.insertCount +
+          openSet.stats.extractCount +
+          openSet.stats.decreaseKeyCount,
+        dataStructureLabel: 'Binary Min-Heap (ordered purely by h(n))',
       });
     }
 
@@ -116,12 +119,17 @@ export function runGreedyBFS(
           type: 'destination_reached',
           currentNodeId: u,
           tentativeDistance: currentG,
-          explanation: `Greedy BFS reached "${uNode?.name || u}" quickly (cost=${currentG.toFixed(2)}). Note: optimality is not guaranteed.`,
+          heuristic: 0,
+          explanation: `Greedy BFS reached "${uNode?.name || u}" (total cost=${currentG.toFixed(2)}). Note: Greedy BFS does not guarantee an optimal route.`,
           visitedNodes: Array.from(closedSet),
           frontierNodes: [],
+          frontierDetails: [],
           tentativeDistances: Object.fromEntries(gScore),
-          parentMap: Object.fromEntries(Array.from(parents.entries()).filter(([, p]) => p !== null) as [string, string][]),
+          parentMap: Object.fromEntries(
+            Array.from(parents.entries()).filter(([, p]) => p !== null) as [string, string][]
+          ),
           heapOperations: openSet.stats.insertCount + openSet.stats.extractCount,
+          dataStructureLabel: 'Binary Min-Heap (ordered purely by h(n))',
         });
       }
       break;
@@ -141,8 +149,8 @@ export function runGreedyBFS(
 
       parents.set(v, u);
       gScore.set(v, tentativeG);
-      const h = calculateStraightLineHeuristic(v, targetNodeId, graph, prefs);
-      openSet.insert({ id: v, priority: h });
+      const h = calculateAdmissibleHeuristic(v, targetNodeId, graph, prefs);
+      openSet.insert({ id: v, priority: h, data: { g: tentativeG, h } });
 
       if (options.recordSteps) {
         const vNode = graph.getNode(v);
@@ -157,9 +165,16 @@ export function runGreedyBFS(
           explanation: `Queued neighbor "${vNode?.name || v}" with greedy priority h=${h.toFixed(2)} (path cost g=${tentativeG.toFixed(2)}).`,
           visitedNodes: Array.from(closedSet),
           frontierNodes: openSet.toArray().map(item => item.id),
+          frontierDetails: buildFrontierDetails(),
           tentativeDistances: Object.fromEntries(gScore),
-          parentMap: Object.fromEntries(Array.from(parents.entries()).filter(([, p]) => p !== null) as [string, string][]),
-          heapOperations: openSet.stats.insertCount + openSet.stats.extractCount + openSet.stats.decreaseKeyCount,
+          parentMap: Object.fromEntries(
+            Array.from(parents.entries()).filter(([, p]) => p !== null) as [string, string][]
+          ),
+          heapOperations:
+            openSet.stats.insertCount +
+            openSet.stats.extractCount +
+            openSet.stats.decreaseKeyCount,
+          dataStructureLabel: 'Binary Min-Heap (ordered purely by h(n))',
         });
       }
     }
@@ -168,10 +183,15 @@ export function runGreedyBFS(
   const pathNodeIds: string[] = [];
   if (found) {
     let curr: string | null = targetNodeId;
-    while (curr !== null) {
+    const guard = new Set<string>();
+    while (curr !== null && !guard.has(curr)) {
+      guard.add(curr);
       pathNodeIds.unshift(curr);
       if (curr === startNodeId) break;
       curr = parents.get(curr) || null;
+    }
+    if (pathNodeIds[0] !== startNodeId) {
+      pathNodeIds.length = 0;
     }
   }
 
@@ -183,8 +203,11 @@ export function runGreedyBFS(
     metrics: {
       nodesVisited: closedSet.size,
       edgesExplored,
-      heapOperations: openSet.stats.insertCount + openSet.stats.extractCount + openSet.stats.decreaseKeyCount,
-      executionTimeMs: Number(executionTimeMs.toFixed(2)),
+      heapOperations:
+        openSet.stats.insertCount +
+        openSet.stats.extractCount +
+        openSet.stats.decreaseKeyCount,
+      executionTimeMs: Number(executionTimeMs.toFixed(3)),
     },
     steps: options.recordSteps ? steps : undefined,
   };

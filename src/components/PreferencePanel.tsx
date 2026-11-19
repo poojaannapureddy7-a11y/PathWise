@@ -1,5 +1,16 @@
 import React from 'react';
-import { Sliders, Zap, ShieldAlert, Trees, Bike, RotateCcw, Cpu, Activity, TrafficCone } from 'lucide-react';
+import {
+  Sliders,
+  Zap,
+  ShieldAlert,
+  Trees,
+  Bike,
+  RotateCcw,
+  Cpu,
+  Activity,
+  TrafficCone,
+  Info,
+} from 'lucide-react';
 import {
   ALGORITHM_CATALOG,
   PreferenceProfile,
@@ -16,7 +27,13 @@ interface PreferencePanelProps {
   onClose?: () => void;
 }
 
-const ALGO_LIST: RoutingAlgorithmId[] = ['dijkstra', 'bellman_ford', 'greedy_bfs'];
+const ALGO_LIST: RoutingAlgorithmId[] = [
+  'dijkstra',
+  'a_star',
+  'bellman_ford',
+  'greedy_bfs',
+  'bfs',
+];
 
 export const PreferencePanel: React.FC<PreferencePanelProps> = ({
   preferences,
@@ -24,6 +41,14 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
   preferredAlgorithm,
   onAlgorithmChange,
 }) => {
+  const isWalking = preferences.travelMode === 'walking';
+  const isCycling = preferences.travelMode === 'cycling';
+  const isTransit = preferences.travelMode === 'transit';
+  const isBFS = preferredAlgorithm === 'bfs';
+
+  const tollsUnsupported = isWalking || isCycling || isTransit;
+  const trafficUnsupported = isWalking;
+
   const handleProfileSelect = (profile: PreferenceProfile) => {
     const next = getDefaultPreferences(profile, preferences.travelMode);
     onChange(next);
@@ -92,6 +117,7 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
   };
 
   const toggleTrafficAware = () => {
+    if (trafficUnsupported) return;
     onChange({
       ...preferences,
       trafficAware: preferences.trafficAware === false,
@@ -99,7 +125,9 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
   };
 
   const handleReset = () => {
-    onChange(getDefaultPreferences('balanced', preferences.travelMode));
+    const defaultProfile: PreferenceProfile =
+      isTransit ? 'transit' : isWalking ? 'walking' : isCycling ? 'cycling' : 'balanced';
+    onChange(getDefaultPreferences(defaultProfile, preferences.travelMode));
   };
 
   const weightSum = Math.max(
@@ -115,18 +143,27 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
   const pctP = Math.max(0, 100 - pctD - pctT - pctR);
 
   const profiles: { id: PreferenceProfile; label: string; desc: string }[] = [
-    { id: 'fastest', label: 'Fastest', desc: 'Prioritizes arterial & express corridors' },
+    { id: 'fastest', label: 'Fastest', desc: 'Prioritizes rapid arterial & express links' },
     { id: 'shortest', label: 'Shortest', desc: 'Minimizes total geographical distance' },
     { id: 'less_traffic', label: 'Less Traffic', desc: 'Avoids Silk Board, ORR & congestion' },
-    { id: 'balanced', label: 'Balanced', desc: 'Harmonizes travel time, turns & distance' },
+    { id: 'balanced', label: 'Balanced', desc: 'Harmonizes time, turns & distance' },
     { id: 'avoid_tolls', label: 'Avoid Tolls', desc: 'Avoids elevated tollways & NICE road' },
-    { id: 'fewer_turns', label: 'Fewer Turns', desc: 'Prefers straight highway corridors' },
-    { id: 'cycling', label: 'Cycling', desc: 'Favors bike-friendly & shaded roads' },
-    { id: 'walking', label: 'Walking', desc: 'Prioritizes parks & pedestrian walkways' },
+    { id: 'fewer_turns', label: 'Fewer Turns', desc: 'Prefers straight continuous corridors' },
+    { id: 'cycling', label: 'Cycling', desc: 'Favors bike-friendly & shaded streets' },
+    { id: 'walking', label: 'Walking', desc: 'Prioritizes parks & pedestrian paths' },
   ];
 
   return (
     <div className="flex flex-col gap-4 text-xs text-slate-200 max-h-72 overflow-y-auto pr-1">
+      {isBFS && (
+        <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-500/35 text-[11px] text-amber-200 flex items-start gap-2">
+          <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            Unweighted BFS is selected: it finds the path with the fewest road segments (edges) and does not use cost weights or traffic penalties.
+          </span>
+        </div>
+      )}
+
       {/* Profile Selector Chips */}
       <div>
         <div className="flex items-center justify-between mb-2">
@@ -135,6 +172,7 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
             Preference Profile
           </span>
           <button
+            type="button"
             onClick={handleReset}
             className="text-[11px] text-cyan-400 hover:text-cyan-300 flex items-center gap-1 transition-colors"
           >
@@ -146,11 +184,17 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
         <div className="grid grid-cols-2 gap-1.5">
           {profiles.map(p => {
             const isActive = preferences.profile === p.id;
+            const disabledForMode =
+              (p.id === 'avoid_tolls' && tollsUnsupported) ||
+              (p.id === 'less_traffic' && trafficUnsupported);
             return (
               <button
                 key={p.id}
+                type="button"
+                disabled={disabledForMode}
                 onClick={() => handleProfileSelect(p.id)}
-                className={`text-left p-2 rounded-lg transition-all border ${
+                title={disabledForMode ? `Not applicable for ${preferences.travelMode} mode` : p.desc}
+                className={`text-left p-2 rounded-lg transition-all border disabled:opacity-40 disabled:cursor-not-allowed ${
                   isActive
                     ? 'bg-blue-600/25 border-cyan-400/70 text-cyan-300 shadow-sm shadow-cyan-500/20'
                     : 'bg-slate-900/40 border-white/5 text-slate-400 hover:text-slate-200 hover:border-white/15'
@@ -158,7 +202,7 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
               >
                 <div className="font-semibold text-[11px]">{p.label}</div>
                 <div className="text-[10px] text-slate-400 leading-tight mt-0.5 line-clamp-1">
-                  {p.desc}
+                  {disabledForMode ? `Disabled in ${preferences.travelMode}` : p.desc}
                 </div>
               </button>
             );
@@ -180,7 +224,7 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
 
         <div>
           <div className="flex justify-between text-[11px] mb-1">
-            <span className="text-slate-400">Distance Importance (wD)</span>
+            <span className="text-slate-400">Distance Importance (w₁ / wD)</span>
             <span className="font-mono text-slate-200">{pctD}%</span>
           </div>
           <input
@@ -188,15 +232,16 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
             min={0}
             max={1}
             step={0.05}
+            disabled={isBFS}
             value={preferences.distanceWeight}
             onChange={e => updateWeight('distanceWeight', parseFloat(e.target.value))}
-            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-400"
+            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-400 disabled:opacity-40"
           />
         </div>
 
         <div>
           <div className="flex justify-between text-[11px] mb-1">
-            <span className="text-slate-400">Travel Time Importance (wT)</span>
+            <span className="text-slate-400">Travel Time Importance (w₂ / wT)</span>
             <span className="font-mono text-slate-200">{pctT}%</span>
           </div>
           <input
@@ -204,15 +249,16 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
             min={0}
             max={1}
             step={0.05}
+            disabled={isBFS}
             value={preferences.timeWeight}
             onChange={e => updateWeight('timeWeight', parseFloat(e.target.value))}
-            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-blue-500"
+            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-blue-500 disabled:opacity-40"
           />
         </div>
 
         <div>
           <div className="flex justify-between text-[11px] mb-1">
-            <span className="text-slate-400">Turn Minimization (wR)</span>
+            <span className="text-slate-400">Turn Minimization (w₄ / wR)</span>
             <span className="font-mono text-slate-200">{pctR}%</span>
           </div>
           <input
@@ -220,15 +266,16 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
             min={0}
             max={1}
             step={0.05}
+            disabled={isBFS}
             value={preferences.turnWeight}
             onChange={e => updateWeight('turnWeight', parseFloat(e.target.value))}
-            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-400"
+            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-400 disabled:opacity-40"
           />
         </div>
 
         <div>
           <div className="flex justify-between text-[11px] mb-1">
-            <span className="text-slate-400">Preference & Traffic Enforcement (wP)</span>
+            <span className="text-slate-400">Traffic & Preference Enforcement (w₃,w₅ / wP)</span>
             <span className="font-mono text-slate-200">{pctP}%</span>
           </div>
           <input
@@ -236,9 +283,10 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
             min={0}
             max={1}
             step={0.05}
+            disabled={isBFS}
             value={preferences.preferenceWeight}
             onChange={e => updateWeight('preferenceWeight', parseFloat(e.target.value))}
-            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-emerald-400"
+            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-emerald-400 disabled:opacity-40"
           />
         </div>
       </div>
@@ -246,26 +294,37 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
       {/* Avoid / Prefer / Traffic Toggles */}
       <div className="grid grid-cols-2 gap-2">
         <button
+          type="button"
+          disabled={trafficUnsupported || isBFS}
           onClick={() => toggleOption('preferLessTraffic')}
-          className={`col-span-2 flex items-center justify-between p-2 rounded-lg border text-left transition-all ${
-            preferences.preferLessTraffic
+          title={
+            trafficUnsupported
+              ? 'Not supported in Walking mode (pedestrian walkways have no road traffic delay)'
+              : 'Penalize congested junctions'
+          }
+          className={`col-span-2 flex items-center justify-between p-2 rounded-lg border text-left transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+            preferences.preferLessTraffic && !trafficUnsupported
               ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
               : 'bg-slate-900/40 border-white/5 text-slate-400 hover:text-slate-200'
           }`}
         >
           <span className="flex items-center gap-2 font-medium text-[11px]">
             <TrafficCone className="w-4 h-4 shrink-0 text-cyan-400" />
-            Less Traffic Navigation (Avoid Bottlenecks)
+            {trafficUnsupported
+              ? 'Less Traffic Navigation (Not applicable in Walking)'
+              : 'Less Traffic Navigation (Avoid Bottlenecks)'}
           </span>
           <span className="font-mono text-[10px]">
-            {preferences.preferLessTraffic ? 'ON' : 'OFF'}
+            {trafficUnsupported ? 'N/A' : preferences.preferLessTraffic ? 'ON' : 'OFF'}
           </span>
         </button>
 
         <button
+          type="button"
+          disabled={trafficUnsupported || isBFS}
           onClick={toggleTrafficAware}
-          className={`col-span-2 flex items-center justify-between p-2 rounded-lg border text-left transition-all ${
-            preferences.trafficAware !== false
+          className={`col-span-2 flex items-center justify-between p-2 rounded-lg border text-left transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+            preferences.trafficAware !== false && !trafficUnsupported
               ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
               : 'bg-slate-900/40 border-white/5 text-slate-400 hover:text-slate-200'
           }`}
@@ -275,37 +334,49 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
             Bengaluru Traffic-Aware ETA Weighting
           </span>
           <span className="font-mono text-[10px]">
-            {preferences.trafficAware !== false ? 'ACTIVE' : 'OFF'}
+            {trafficUnsupported ? 'N/A' : preferences.trafficAware !== false ? 'ACTIVE' : 'OFF'}
           </span>
         </button>
 
         <button
+          type="button"
+          disabled={tollsUnsupported || isBFS}
           onClick={() => toggleOption('avoidTolls')}
-          className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-all ${
+          title={tollsUnsupported ? 'Tolls are already excluded in this mode' : 'Avoid toll plazas'}
+          className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
             preferences.avoidTolls
               ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
               : 'bg-slate-900/40 border-white/5 text-slate-400 hover:text-slate-200'
           }`}
         >
           <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span className="font-medium text-[11px]">Avoid Tolls</span>
+          <span className="font-medium text-[11px]">
+            {tollsUnsupported ? 'Tolls N/A' : 'Avoid Tolls'}
+          </span>
         </button>
 
         <button
+          type="button"
+          disabled={tollsUnsupported || isBFS}
           onClick={() => toggleOption('avoidHighways')}
-          className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-all ${
+          title={tollsUnsupported ? 'Expressways excluded in this mode' : 'Avoid high-speed highways'}
+          className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
             preferences.avoidHighways
               ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
               : 'bg-slate-900/40 border-white/5 text-slate-400 hover:text-slate-200'
           }`}
         >
           <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span className="font-medium text-[11px]">Avoid Highways</span>
+          <span className="font-medium text-[11px]">
+            {tollsUnsupported ? 'Highways N/A' : 'Avoid Highways'}
+          </span>
         </button>
 
         <button
+          type="button"
+          disabled={isBFS}
           onClick={() => toggleOption('preferParks')}
-          className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-all ${
+          className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-all disabled:opacity-40 ${
             preferences.preferParks
               ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
               : 'bg-slate-900/40 border-white/5 text-slate-400 hover:text-slate-200'
@@ -316,8 +387,15 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
         </button>
 
         <button
+          type="button"
+          disabled={isBFS || (!isCycling && preferences.travelMode === 'driving')}
+          title={
+            !isCycling && preferences.travelMode === 'driving'
+              ? 'Cycle lanes apply primarily in Cycling mode'
+              : 'Favor cycle-friendly streets'
+          }
           onClick={() => toggleOption('preferCyclePaths')}
-          className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-all ${
+          className={`flex items-center gap-2 p-2 rounded-lg border text-left transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
             preferences.preferCyclePaths
               ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-300'
               : 'bg-slate-900/40 border-white/5 text-slate-400 hover:text-slate-200'
@@ -328,16 +406,16 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
         </button>
       </div>
 
-      {/* 3-Algorithm Engine Selector */}
+      {/* 5-Algorithm Engine Selector */}
       <div className="bg-slate-900/50 p-3 rounded-xl border border-white/5 space-y-2">
         <div className="flex items-center gap-2">
           <Cpu className="w-4 h-4 text-cyan-400" />
           <div>
             <div className="font-semibold text-slate-200 text-[11px]">
-              Routing Algorithm Engine
+              Routing Algorithm Engine (5 Algorithms)
             </div>
             <div className="text-[10px] text-slate-400">
-              Select from 3 manual TypeScript graph algorithms
+              Select from 5 manual TypeScript graph algorithms
             </div>
           </div>
         </div>
@@ -349,6 +427,7 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
             return (
               <button
                 key={id}
+                type="button"
                 onClick={() => onAlgorithmChange(id)}
                 className={`flex items-center justify-between px-2.5 py-2 rounded-lg border text-left transition-colors ${
                   active
@@ -356,9 +435,11 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
                     : 'bg-slate-950/50 border-white/5 text-slate-400 hover:text-white hover:border-white/15'
                 }`}
               >
-                <div>
+                <div className="min-w-0 pr-2">
                   <div className="font-semibold text-[11px]">{info.name}</div>
-                  <div className="text-[10px] text-slate-400">{info.category}</div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {info.mainApproach} · {info.optimalityLabel}
+                  </div>
                 </div>
                 <span className="font-mono text-[10px] text-cyan-300 shrink-0">
                   {info.timeComplexity}
@@ -375,7 +456,7 @@ export const PreferencePanel: React.FC<PreferencePanelProps> = ({
           Normalized Active Cost Formula:
         </span>
         Cost(e) = ({(pctD / 100).toFixed(2)}×D) + ({(pctT / 100).toFixed(2)}×T) + (
-        {(pctR / 100).toFixed(2)}×R) + ({(pctP / 100).toFixed(2)}×P)
+        {(pctR / 100).toFixed(2)}×R) + ({(pctP / 100).toFixed(2)}×(Traffic + Pref))
       </div>
     </div>
   );

@@ -1,9 +1,15 @@
 import { Graph } from './Graph.ts';
 import { runDijkstra } from './Dijkstra.ts';
+import { runAStar } from './AStar.ts';
 import { runAlgorithm } from './algorithmBenchmark.ts';
 import { reconstructRoute } from './PathReconstruction.ts';
 import { getDefaultPreferences } from './costFunction.ts';
-import { PreferenceProfile, RoutePreferences, RouteResult, RoutingAlgorithmId } from '../utils/types.ts';
+import {
+  PreferenceProfile,
+  RoutePreferences,
+  RouteResult,
+  RoutingAlgorithmId,
+} from '../utils/types.ts';
 
 function calculatePathOverlap(path1: string[], path2: string[]): number {
   if (path1.length === 0 || path2.length === 0) return 0;
@@ -27,13 +33,19 @@ export function generateAlternativeRoutes(
   const routes: RouteResult[] = [];
 
   // 1. Primary Route using the user's chosen DSA algorithm
-  const primaryResult = runAlgorithm(graph, preferredAlgorithm, startNodeId, targetNodeId, userPrefs);
+  const primaryResult = runAlgorithm(
+    graph,
+    preferredAlgorithm,
+    startNodeId,
+    targetNodeId,
+    userPrefs
+  );
 
   if (primaryResult.pathNodeIds.length < 2) {
     return [];
   }
 
-  const primaryTitle =
+  let primaryTitle =
     userPrefs.preferLessTraffic || userPrefs.profile === 'less_traffic'
       ? 'Less Traffic Corridor'
       : userPrefs.profile === 'fastest'
@@ -48,9 +60,23 @@ export function generateAlternativeRoutes(
       ? 'Toll-Free Route'
       : userPrefs.profile === 'fewer_turns'
       ? 'Fewer Turns Corridor'
+      : userPrefs.profile === 'transit'
+      ? 'Recommended Transit Route'
       : userPrefs.profile === 'custom'
       ? 'Custom Weighted Route'
       : 'Recommended Route';
+
+  let primaryTagline = userPrefs.preferLessTraffic
+    ? 'Diverts around high-congestion Bengaluru bottlenecks'
+    : 'Optimized from your live preference weights';
+
+  if (preferredAlgorithm === 'bfs') {
+    primaryTitle = `Fewest Segments (${primaryResult.edgeHops} Edges)`;
+    primaryTagline = 'Unweighted BFS minimum-edge path (ignores travel time & distance weights)';
+  } else if (userPrefs.travelMode === 'transit') {
+    primaryTitle = 'Recommended Metro + BMTC Route';
+    primaryTagline = 'Simulated Bengaluru Namma Metro & BMTC corridor';
+  }
 
   const primaryRoute = reconstructRoute(
     graph,
@@ -58,9 +84,7 @@ export function generateAlternativeRoutes(
     userPrefs,
     preferredAlgorithm,
     primaryTitle,
-    userPrefs.preferLessTraffic
-      ? 'Diverts around high-congestion Bengaluru bottlenecks'
-      : 'Optimized from your live weight allocation'
+    primaryTagline
   );
 
   if (primaryRoute) {
@@ -68,6 +92,9 @@ export function generateAlternativeRoutes(
   }
 
   // 2. Alternative Route via Edge Penalty (Plateau / KSP diversion)
+  // Note: BFS ignores edge penalties since it is unweighted, so use A* for weighted diversion if BFS was primary
+  const altAlgo: RoutingAlgorithmId =
+    preferredAlgorithm === 'bfs' ? 'a_star' : preferredAlgorithm;
   const edgePenalties = new Map<string, number>();
   for (let i = 0; i < primaryResult.pathNodeIds.length - 1; i++) {
     const u = primaryResult.pathNodeIds[i];
@@ -76,7 +103,7 @@ export function generateAlternativeRoutes(
     edgePenalties.set(`${v}--${u}`, 2.4);
   }
 
-  const altResult1 = runAlgorithm(graph, preferredAlgorithm, startNodeId, targetNodeId, userPrefs, {
+  const altResult1 = runAlgorithm(graph, altAlgo, startNodeId, targetNodeId, userPrefs, {
     edgePenalties,
   });
 
@@ -84,29 +111,53 @@ export function generateAlternativeRoutes(
     altResult1.pathNodeIds.length >= 2 &&
     calculatePathOverlap(primaryResult.pathNodeIds, altResult1.pathNodeIds) < 0.85
   ) {
+    const altTitle =
+      preferredAlgorithm === 'bfs'
+        ? 'Weighted Optimal Route (A*)'
+        : userPrefs.travelMode === 'transit'
+        ? 'Alternative Transit Corridor'
+        : 'Alternative Corridor';
+    const altTagline =
+      preferredAlgorithm === 'bfs'
+        ? 'Minimizes weighted time, distance, and traffic rather than segment count'
+        : 'Secondary diversion avoiding primary segments';
+
     const altRoute1 = reconstructRoute(
       graph,
       altResult1.pathNodeIds,
       userPrefs,
-      preferredAlgorithm,
-      'Alternative Corridor',
-      'Secondary diversion avoiding primary segments'
+      altAlgo,
+      altTitle,
+      altTagline
     );
     if (altRoute1) {
       routes.push(altRoute1);
     }
   }
 
-  // 3. Complementary profile corridor (always includes a Low-Traffic or Fastest/Toll-Free alternative)
-  const complementaryProfile: PreferenceProfile =
+  // 3. Complementary profile corridor
+  let complementaryProfile: PreferenceProfile =
     !userPrefs.preferLessTraffic && userPrefs.profile !== 'less_traffic'
       ? 'less_traffic'
       : userPrefs.avoidTolls
       ? 'fastest'
       : 'avoid_tolls';
 
+  if (userPrefs.travelMode === 'walking') {
+    complementaryProfile = userPrefs.preferParks ? 'shortest' : 'walking';
+  } else if (userPrefs.travelMode === 'cycling') {
+    complementaryProfile = userPrefs.profile === 'shortest' ? 'cycling' : 'shortest';
+  } else if (userPrefs.travelMode === 'transit') {
+    complementaryProfile = userPrefs.profile === 'shortest' ? 'transit' : 'less_traffic';
+  }
+
   const compPrefs = getDefaultPreferences(complementaryProfile, userPrefs.travelMode);
-  const compResult = runDijkstra(graph, startNodeId, targetNodeId, compPrefs);
+  const compAlgo: RoutingAlgorithmId =
+    preferredAlgorithm === 'a_star' ? 'a_star' : 'dijkstra';
+  const compResult =
+    compAlgo === 'a_star'
+      ? runAStar(graph, startNodeId, targetNodeId, compPrefs)
+      : runDijkstra(graph, startNodeId, targetNodeId, compPrefs);
 
   if (compResult.pathNodeIds.length >= 2) {
     const isDuplicate = routes.some(
@@ -115,17 +166,23 @@ export function generateAlternativeRoutes(
 
     if (!isDuplicate) {
       const compTitle =
-        complementaryProfile === 'less_traffic'
+        userPrefs.travelMode === 'transit'
+          ? 'Low-Congestion Transit Option'
+          : complementaryProfile === 'less_traffic'
           ? 'Low-Traffic Bypass'
           : complementaryProfile === 'fastest'
           ? 'Fastest Highway Route'
+          : complementaryProfile === 'shortest'
+          ? 'Shortest Distance Option'
+          : complementaryProfile === 'walking'
+          ? 'Scenic Pedestrian Route'
           : 'Toll-Free Route';
 
       const compRoute = reconstructRoute(
         graph,
         compResult.pathNodeIds,
         compPrefs,
-        'dijkstra',
+        compAlgo,
         compTitle,
         `Optimized for ${complementaryProfile.replace('_', ' ')}`
       );

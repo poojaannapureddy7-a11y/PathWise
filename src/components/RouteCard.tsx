@@ -9,6 +9,10 @@ import {
   Bookmark,
   BookmarkCheck,
   Activity,
+  Train,
+  Bus,
+  Footprints,
+  Sparkles,
 } from 'lucide-react';
 
 interface RouteCardProps {
@@ -54,11 +58,16 @@ export const RouteCard: React.FC<RouteCardProps> = ({
       {/* Top Header */}
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <h4 className="font-bold text-sm text-white tracking-tight">{route.title}</h4>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/20 text-cyan-300 border border-blue-500/30">
               {route.algorithmUsed}
             </span>
+            {route.isUnweighted && (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                Unweighted ({route.edgeHops} edges)
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">{route.tagline}</p>
         </div>
@@ -72,6 +81,7 @@ export const RouteCard: React.FC<RouteCardProps> = ({
           </div>
           {onSave && (
             <button
+              type="button"
               onClick={e => {
                 e.stopPropagation();
                 onSave(route);
@@ -99,9 +109,11 @@ export const RouteCard: React.FC<RouteCardProps> = ({
             +{route.trafficDelayMin}m delay
           </span>
         )}
-        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${trafficColor}`}>
-          {trafficLabel}
-        </span>
+        {!route.transitDetails && (
+          <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${trafficColor}`}>
+            {trafficLabel}
+          </span>
+        )}
         <span className="text-slate-500">·</span>
         <div className="text-xs font-mono text-slate-300 font-semibold tabular-nums">
           {formatDistance(route.totalDistanceKm)}
@@ -115,24 +127,86 @@ export const RouteCard: React.FC<RouteCardProps> = ({
         </div>
       </div>
 
+      {/* Recommended Because Callout */}
+      {route.recommendationReason && (
+        <div className="mb-2.5 p-2 rounded-lg bg-slate-950/60 border border-cyan-500/20 text-[11px] text-slate-300 flex items-start gap-1.5 leading-relaxed">
+          <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+          <span>
+            <strong className="text-cyan-300">Recommended because:</strong>{' '}
+            {route.recommendationReason}
+          </span>
+        </div>
+      )}
+
+      {/* Simulated Public Transport Details */}
+      {route.transitDetails && (
+        <div className="mb-2.5 p-2.5 rounded-xl bg-slate-950/75 border border-cyan-500/25 space-y-2 text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono text-cyan-300 font-semibold">
+              {route.transitDetails.networkLabel}
+            </span>
+            <span className="text-[10px] font-mono text-emerald-300">
+              Est. Fare ₹{route.transitDetails.estimatedFareInr}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono text-slate-300 bg-slate-900/70 p-1.5 rounded-lg">
+            <div>Wait: {route.transitDetails.waitingTimeMin}m</div>
+            <div>Walk: {route.transitDetails.walkingTimeMin}m</div>
+            <div>Transfers: {route.transitDetails.transfers}</div>
+          </div>
+
+          <div className="text-[10px] text-slate-400">
+            <span className="text-slate-200 font-semibold">{route.transitDetails.startingStop}</span>{' '}
+            →{' '}
+            <span className="text-slate-200 font-semibold">
+              {route.transitDetails.destinationStop}
+            </span>
+            {route.transitDetails.intermediateStops.length > 0 && (
+              <div className="mt-0.5 text-slate-400">
+                Stops: {route.transitDetails.intermediateStops.slice(0, 5).join(', ')}
+                {route.transitDetails.intermediateStops.length > 5
+                  ? ` (+${route.transitDetails.intermediateStops.length - 5} more)`
+                  : ''}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            {route.transitDetails.legs.map((leg, i) => (
+              <div key={i} className="flex items-center justify-between gap-2 text-[10px]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {leg.mode === 'metro' ? (
+                    <Train className="w-3 h-3 shrink-0" style={{ color: leg.lineColor }} />
+                  ) : leg.mode === 'bus' ? (
+                    <Bus className="w-3 h-3 shrink-0" style={{ color: leg.lineColor }} />
+                  ) : (
+                    <Footprints className="w-3 h-3 text-slate-400 shrink-0" />
+                  )}
+                  <span className="truncate font-medium text-slate-200">{leg.lineName}</span>
+                </div>
+                <span className="font-mono text-slate-400 shrink-0">
+                  {leg.stopsCount > 0 ? `${leg.stopsCount} stops · ` : ''}
+                  {leg.durationMin}m
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Real-time Green / Yellow / Red Corridor Bar */}
       {route.trafficSegments && route.trafficSegments.length > 0 && (
         <div
           className="flex items-center gap-0.5 h-1.5 w-full rounded-full overflow-hidden bg-slate-950/80 mb-2.5"
-          title="Segment-by-segment traffic flow: Green = Smooth, Yellow = Slow, Red = Heavy"
+          title="Segment-by-segment corridor indicator"
         >
           {route.trafficSegments.map((seg, i) => (
             <div
               key={i}
               style={{ backgroundColor: seg.colorHex }}
               className="h-full flex-1 opacity-90"
-              title={`${seg.streetName}: ${
-                seg.severity === 'low'
-                  ? 'Clear (Green)'
-                  : seg.severity === 'moderate'
-                  ? 'Moderate (Yellow)'
-                  : 'Heavy (Red)'
-              }`}
+              title={`${seg.streetName}`}
             />
           ))}
         </div>
@@ -140,10 +214,12 @@ export const RouteCard: React.FC<RouteCardProps> = ({
 
       {/* Toll & Weighted Cost Breakdown */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 border-t border-white/5 pt-2">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <div className="flex items-center gap-1">
             <Activity className="w-3.5 h-3.5 text-blue-400" />
-            <span>{route.intersectionCount} nodes</span>
+            <span>
+              {route.intersectionCount} nodes · {route.edgeHops} edges
+            </span>
           </div>
           <span className="text-slate-600">·</span>
           {route.hasTolls ? (
@@ -163,6 +239,7 @@ export const RouteCard: React.FC<RouteCardProps> = ({
 
       {/* Expand Turn Instructions Toggle */}
       <button
+        type="button"
         onClick={e => {
           e.stopPropagation();
           setIsExpanded(!isExpanded);
