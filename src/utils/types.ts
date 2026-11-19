@@ -23,7 +23,8 @@ export type RoutingAlgorithmId =
   | 'bellman_ford'
   | 'greedy_bfs'
   | 'a_star'
-  | 'bfs';
+  | 'bfs'
+  | 'dfs';
 
 export type FavouriteCategory =
   | 'Home'
@@ -139,6 +140,22 @@ export const ALGORITHM_CATALOG: Record<RoutingAlgorithmId, AlgorithmInfo> = {
     bestSuitedFor: 'Unweighted minimum-edge (fewest road segments) routing',
     summary:
       'Uses a FIFO Queue to explore level by level, guaranteeing the fewest graph edges/road segments (ignores travel time & distance weights).',
+  },
+  dfs: {
+    id: 'dfs',
+    name: 'Depth-First Search (DFS)',
+    shortName: 'DFS',
+    mainApproach: 'Depth-first traversal',
+    optimalityLabel: 'Not guaranteed (unweighted traversal)',
+    timeComplexity: 'O(V + E)',
+    spaceComplexity: 'O(V)',
+    optimal: false,
+    usesHeuristic: false,
+    objectiveType: 'unweighted',
+    category: 'Unweighted LIFO Stack Traversal',
+    bestSuitedFor: 'Reachability, topological connectivity & educational traversal comparison',
+    summary:
+      'Explores along a single branch as deep as possible using a LIFO Stack before backtracking. Finds a valid path if reachable, not shortest distance.',
   },
 };
 
@@ -345,13 +362,30 @@ export interface VisualizerStep {
   dataStructureLabel?: string;
 }
 
+export type MapStyleMode = 'light' | 'dark' | 'satellite';
+
+export interface ProviderRouteMetrics {
+  distanceKm: number;
+  durationMin: number;
+  trafficDelayMin?: number;
+  freeFlowDurationMin?: number;
+  sourceLabel: 'TomTom Routing API' | 'Road Network Graph';
+  travelMode: TravelMode;
+  alternativesCount?: number;
+  routeCoordinates?: [number, number][];
+}
+
 export interface SavedRoute {
   id: string;
   name: string;
   source: Place;
   destination: Place;
   preferences: RoutePreferences;
+  algorithmId?: RoutingAlgorithmId;
   distanceKm: number;
   durationMin: number;
+  cost?: number;
+  coordinates?: [number, number][];
+  trafficLevel?: 'low' | 'moderate' | 'heavy';
   savedAt: string;
 }

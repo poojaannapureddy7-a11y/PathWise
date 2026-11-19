@@ -160,12 +160,37 @@ function buildSnappedGraph(
   return { graph, tempSourceId, tempDestId };
 }
 
+import {
+  areLocationsIdentical,
+  isValidGeoPoint,
+  isWithinBengaluruCoverage,
+  SAME_LOCATION_ERROR,
+} from '../utils/geoUtils.ts';
+
+function validateEndpoints(source: Place, destination: Place): void {
+  if (!source || !destination) {
+    throw new Error('Please choose both a starting point and a destination.');
+  }
+  if (!isValidGeoPoint(source) || !isValidGeoPoint(destination)) {
+    throw new Error('Selected location coordinates are invalid. Please pick valid locations.');
+  }
+  if (areLocationsIdentical(source, destination)) {
+    throw new Error(SAME_LOCATION_ERROR);
+  }
+  if (!isWithinBengaluruCoverage(source) || !isWithinBengaluruCoverage(destination)) {
+    throw new Error(
+      'Selected location is outside the Bengaluru local road graph coverage radius (60 km). Select Bengaluru locations for graph algorithms or use TomTom Routing API when enabled.'
+    );
+  }
+}
+
 export function calculateRoutes(
   source: Place,
   destination: Place,
   prefs: RoutePreferences,
   preferredAlgorithm: RoutingAlgorithmId = 'dijkstra'
 ): RouteResult[] {
+  validateEndpoints(source, destination);
   const { graph, tempSourceId, tempDestId } = buildSnappedGraph(source, destination, prefs);
   return generateAlternativeRoutes(graph, tempSourceId, tempDestId, prefs, preferredAlgorithm);
 }
@@ -178,6 +203,7 @@ export function compareAlgorithmsForRoute(
   algoB: RoutingAlgorithmId,
   selectedObjective: AlgorithmComparisonReport['selectedObjective'] = 'weighted_cost'
 ): AlgorithmComparisonReport {
+  validateEndpoints(source, destination);
   const { graph, tempSourceId, tempDestId } = buildSnappedGraph(source, destination, prefs);
   return compareTwoAlgorithms(
     graph,

@@ -24,12 +24,15 @@ import { getDefaultPreferences } from '../algorithms/costFunction.ts';
 import { compareAlgorithmsForRoute } from '../services/roadNetworkService.ts';
 import { runNegativeWeightBellmanFordDemo } from '../algorithms/algorithmBenchmark.ts';
 
+import { areLocationsIdentical, SAME_LOCATION_ERROR } from '../utils/geoUtils.ts';
+
 const ALL_ALGO_IDS: RoutingAlgorithmId[] = [
   'dijkstra',
   'a_star',
   'bellman_ford',
   'greedy_bfs',
   'bfs',
+  'dfs',
 ];
 
 const OBJECTIVE_OPTIONS: {
@@ -123,17 +126,27 @@ export const AlgorithmArena: React.FC<AlgorithmArenaProps> = ({
 
   const prefs = useMemo(() => getDefaultPreferences(profile, travelMode), [profile, travelMode]);
 
+  const isSameLocation = useMemo(
+    () => areLocationsIdentical(source, destination),
+    [source, destination]
+  );
+
   const report = useMemo(() => {
     void runCounter;
-    return compareAlgorithmsForRoute(
-      source,
-      destination,
-      prefs,
-      selectedAlgo,
-      'dijkstra',
-      objective
-    );
-  }, [source, destination, prefs, selectedAlgo, objective, runCounter]);
+    if (isSameLocation) return null;
+    try {
+      return compareAlgorithmsForRoute(
+        source,
+        destination,
+        prefs,
+        selectedAlgo,
+        'dijkstra',
+        objective
+      );
+    } catch {
+      return null;
+    }
+  }, [source, destination, isSameLocation, prefs, selectedAlgo, objective, runCounter]);
 
   const negDemo = useMemo(
     () => runNegativeWeightBellmanFordDemo(negDemoWithCycle, prefs),
@@ -156,11 +169,12 @@ export const AlgorithmArena: React.FC<AlgorithmArenaProps> = ({
   }, [negDemo]);
 
   const maxChartVal = useMemo(() => {
+    if (!report) return 1;
     return Math.max(
       chartMetric === 'executionTimeMs' ? 0.01 : 1,
       ...report.allBenchmarks.map(b => b[chartMetric])
     );
-  }, [report.allBenchmarks, chartMetric]);
+  }, [report, chartMetric]);
 
   return (
     <div className="w-full h-full p-6 pl-20 overflow-y-auto bg-[#07111F] text-slate-100 flex flex-col gap-6">
@@ -169,21 +183,23 @@ export const AlgorithmArena: React.FC<AlgorithmArenaProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <span className="text-xs font-mono px-2 py-0.5 rounded bg-blue-500/20 text-cyan-300 border border-blue-500/30">
-              5-Algorithm Pathfinding Benchmark
+              6-Algorithm Pathfinding Benchmark
             </span>
-            <span className="text-xs text-slate-400 font-mono">
-              |V| = {report.graphVertexCount} · |E| = {report.graphEdgeCount}
-            </span>
+            {report && (
+              <span className="text-xs text-slate-400 font-mono">
+                |V| = {report.graphVertexCount} · |E| = {report.graphEdgeCount}
+              </span>
+            )}
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white mt-1">
             Algorithm Arena – Compare How PathWise Finds Your Route
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Run any individual algorithm or benchmark Dijkstra, A*, Bellman-Ford, Greedy BFS, and unweighted BFS side-by-side on real Bengaluru corridors.
+            Run any individual algorithm or benchmark Dijkstra, A*, Bellman-Ford, Greedy BFS, BFS, and DFS side-by-side on Bengaluru corridors.
           </p>
         </div>
 
-        {onApplyToPlanner && (
+        {onApplyToPlanner && report && !isSameLocation && (
           <button
             type="button"
             onClick={() =>
@@ -297,11 +313,12 @@ export const AlgorithmArena: React.FC<AlgorithmArenaProps> = ({
 
             <button
               type="button"
+              disabled={isSameLocation}
               onClick={() => {
                 setHighlightedMode('single');
                 setRunCounter(c => c + 1);
               }}
-              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-cyan-200 font-semibold flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-cyan-200 font-semibold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Play className="w-3.5 h-3.5" />
               <span>Run Selected Algorithm</span>
@@ -309,14 +326,15 @@ export const AlgorithmArena: React.FC<AlgorithmArenaProps> = ({
 
             <button
               type="button"
+              disabled={isSameLocation}
               onClick={() => {
                 setHighlightedMode('all');
                 setRunCounter(c => c + 1);
               }}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold flex items-center gap-1.5 shadow-md shadow-cyan-500/20"
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold flex items-center gap-1.5 shadow-md shadow-cyan-500/20 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>Compare All 5 Algorithms</span>
+              <span>Compare All 6 Algorithms</span>
             </button>
           </div>
 
@@ -339,27 +357,34 @@ export const AlgorithmArena: React.FC<AlgorithmArenaProps> = ({
         </div>
       </div>
 
-      {/* Which Algorithm Performed Best? */}
-      <div className="p-4 rounded-2xl bg-emerald-950/35 border border-emerald-400/35 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-emerald-300">
-            <Trophy className="w-4 h-4 text-emerald-400" />
-            <span>Which Algorithm Performed Best? — {report.winnerName}</span>
-          </div>
-          <span className="text-[11px] font-mono text-emerald-300/90 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30">
-            Objective: {OBJECTIVE_OPTIONS.find(o => o.id === objective)?.label}
-          </span>
+      {isSameLocation || !report ? (
+        <div className="p-6 rounded-2xl bg-red-950/45 border border-red-500/40 text-sm text-red-200 flex items-center gap-3">
+          <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+          <span>{SAME_LOCATION_ERROR}</span>
         </div>
-        <p className="text-xs text-slate-200">{report.verdictSummary}</p>
-        <ul className="space-y-1 text-[11px] text-slate-300 list-disc pl-5">
-          {report.reasons.map((r, i) => (
-            <li key={i}>{r}</li>
-          ))}
-        </ul>
-      </div>
+      ) : (
+        <>
+          {/* Which Algorithm Performed Best? */}
+          <div className="p-4 rounded-2xl bg-emerald-950/35 border border-emerald-400/35 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-emerald-300">
+                <Trophy className="w-4 h-4 text-emerald-400" />
+                <span>Which Algorithm Performed Best? — {report.winnerName}</span>
+              </div>
+              <span className="text-[11px] font-mono text-emerald-300/90 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30">
+                Objective: {OBJECTIVE_OPTIONS.find(o => o.id === objective)?.label}
+              </span>
+            </div>
+            <p className="text-xs text-slate-200">{report.verdictSummary}</p>
+            <ul className="space-y-1 text-[11px] text-slate-300 list-disc pl-5">
+              {report.reasons.map((r, i) => (
+                <li key={i}>{r}</li>
+              ))}
+            </ul>
+          </div>
 
-      {/* 5 Algorithm Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+          {/* 6 Algorithm Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         {report.allBenchmarks.map((b: AlgorithmBenchmark) => {
           const isWinner = b.algorithmId === report.winnerId;
           const isSingleSelected =
@@ -431,7 +456,7 @@ export const AlgorithmArena: React.FC<AlgorithmArenaProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-white flex items-center gap-2">
             <Cpu className="w-4 h-4 text-cyan-400" />
-            <span>Comprehensive 5-Algorithm Comparison Table</span>
+            <span>Comprehensive 6-Algorithm Comparison Table</span>
           </h2>
           <div className="flex flex-wrap items-center gap-1.5">
             {METRIC_TOOLTIPS.map(tip => (
@@ -518,7 +543,7 @@ export const AlgorithmArena: React.FC<AlgorithmArenaProps> = ({
         </div>
 
         <p className="text-[11px] text-slate-400">
-          *Note: BFS optimizes unweighted edge count (minimum road segments) and does not minimize weighted travel cost; its path's weighted cost is computed afterward strictly for reference.
+          *Note: BFS (minimum edges) and DFS (stack reachability) are unweighted traversals and do not minimize weighted travel cost; their path weighted costs are computed afterward strictly for reference.
         </p>
       </div>
 
@@ -674,6 +699,8 @@ export const AlgorithmArena: React.FC<AlgorithmArenaProps> = ({
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

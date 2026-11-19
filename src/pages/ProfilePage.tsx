@@ -34,6 +34,7 @@ const ALL_ALGOS: RoutingAlgorithmId[] = [
   'bellman_ford',
   'greedy_bfs',
   'bfs',
+  'dfs',
 ];
 
 export const ProfilePage: React.FC<ProfilePageProps> = ({

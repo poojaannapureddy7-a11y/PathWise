@@ -5,12 +5,16 @@ import type { Request, Response, NextFunction } from 'express';
 import {
   createFavouritePlace,
   createPasswordResetCode,
+  createSavedRoute,
   deleteFavouritePlace,
+  deleteSavedRoute,
   getUserBySessionToken,
   getUserFavouritePlaces,
   getUserSavedData,
+  getUserSavedRoutes,
   loginUser,
   registerUser,
+  renameSavedRoute,
   resetPasswordWithCode,
   revokeSessionToken,
   setUserSavedData,
@@ -255,12 +259,49 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Protected Saved Routes CRUD (saved_routes relational store + Map index)
+  app.get('/api/saved-routes', requireAuth, (req: AuthenticatedRequest, res) => {
+    const savedRoutes = getUserSavedRoutes(req.authUser!.id);
+    res.json({ savedRoutes });
+  });
+
+  app.post('/api/saved-routes', requireAuth, (req: AuthenticatedRequest, res) => {
+    const result = createSavedRoute(req.authUser!.id, req.body || {});
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ savedRoute: result.savedRoute });
+  });
+
+  app.patch('/api/saved-routes/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const routeId = typeof req.params.id === 'string' ? req.params.id : '';
+    const result = renameSavedRoute(req.authUser!.id, routeId, req.body?.route_name);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ savedRoute: result.savedRoute });
+  });
+
+  app.delete('/api/saved-routes/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const routeId = typeof req.params.id === 'string' ? req.params.id : '';
+    const result = deleteSavedRoute(req.authUser!.id, routeId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
+        hmr: !hmrDisabled,
+        watch: hmrDisabled ? null : {},
       },
       appType: 'spa',
     });
@@ -273,7 +314,18 @@ async function startServer() {
     });
   }
 
-  const port = Number(process.env.PORT) || 3000;
+  let cliPort: number | undefined;
+  for (let i = 0; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg === '--port' || arg === '-p') {
+      const next = Number(process.argv[i + 1]);
+      if (Number.isFinite(next) && next > 0) cliPort = next;
+    } else if (arg.startsWith('--port=')) {
+      const val = Number(arg.slice('--port='.length));
+      if (Number.isFinite(val) && val > 0) cliPort = val;
+    }
+  }
+  const port = cliPort || Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {
     console.log(`PathWise server listening on http://0.0.0.0:${port}`);
   });

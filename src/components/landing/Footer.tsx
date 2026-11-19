@@ -203,9 +203,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
                     comparisons for Bengaluru urban mobility exploration.
                   </p>
                   <p className="text-slate-400">
-                    Live map tiles and traffic overlays, when enabled, are subject to the Google Maps
-                    Platform Terms of Service. Always follow local traffic signage and road rules
-                    while traveling.
+                    Live map tiles, traffic flow, and routing overlays, when enabled, are powered
+                    by the TomTom Maps SDK and OpenStreetMap data. Always follow local traffic
+                    signage and road rules while traveling.
                   </p>
                 </>
               )}

@@ -1,7 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Search,
-  MapPin,
   Navigation2,
   ArrowRight,
   Clock,
@@ -22,15 +21,20 @@ import {
   TravelMode,
 } from '../utils/types.ts';
 import { BENGALURU_PLACES } from '../data/bengaluruPlaces.ts';
-import { searchLocations } from '../services/geocodingService.ts';
 import { getBengaluruTrafficSummary } from '../services/trafficService.ts';
 import { getDefaultPreferences } from '../algorithms/costFunction.ts';
 import { calculateRoutes } from '../services/roadNetworkService.ts';
-import { formatDistance, formatDuration } from '../utils/geoUtils.ts';
+import {
+  areLocationsIdentical,
+  formatDistance,
+  formatDuration,
+  SAME_LOCATION_ERROR,
+} from '../utils/geoUtils.ts';
 import { CreateFavouriteInput, UpdateFavouriteInput } from '../hooks/useFavourites.ts';
 import { FavouritesPreviewCard } from '../components/FavouritesPreviewCard.tsx';
 import { FavouriteModal } from '../components/FavouriteModal.tsx';
 import { TravelModeCards } from '../components/TravelModeCards.tsx';
+import { LocationAutocompleteInput } from '../components/LocationAutocompleteInput.tsx';
 
 interface HomeDashboardProps {
   user: AuthUser;
@@ -80,8 +84,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [quickDest, setQuickDest] = useState<Place | null>(
     () => BENGALURU_PLACES.find(p => p.id === 'electronic-city') || BENGALURU_PLACES[1]
   );
-  const [originSuggestions, setOriginSuggestions] = useState<Place[]>([]);
-  const [destSuggestions, setDestSuggestions] = useState<Place[]>([]);
   const [selectedMode, setSelectedMode] = useState<TravelMode>('driving');
 
   const [favModalOpen, setFavModalOpen] = useState(false);
@@ -89,30 +91,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [initialFavPlace, setInitialFavPlace] = useState<Place | null>(null);
 
   const trafficSummary = useMemo(() => getBengaluruTrafficSummary(), []);
-
-  useEffect(() => {
-    if (!quickOriginQuery.trim() || (quickOrigin && quickOriginQuery === quickOrigin.name)) {
-      setOriginSuggestions([]);
-      return;
-    }
-    const timer = window.setTimeout(async () => {
-      const res = await searchLocations(quickOriginQuery);
-      setOriginSuggestions(res.slice(0, 5));
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [quickOriginQuery, quickOrigin]);
-
-  useEffect(() => {
-    if (!quickDestQuery.trim() || (quickDest && quickDestQuery === quickDest.name)) {
-      setDestSuggestions([]);
-      return;
-    }
-    const timer = window.setTimeout(async () => {
-      const res = await searchLocations(quickDestQuery);
-      setDestSuggestions(res.slice(0, 5));
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [quickDestQuery, quickDest]);
 
   const recommendedPreview: RouteResult | null = useMemo(() => {
     const src = quickOrigin || BENGALURU_PLACES[0];
@@ -133,7 +111,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       BENGALURU_PLACES.find(p => p.id === 'indiranagar') ||
       BENGALURU_PLACES[2];
 
-    if (!src || !dst || src.id === dst.id) return null;
+    if (!src || !dst || areLocationsIdentical(src, dst)) return null;
     try {
       const profile =
         selectedMode === 'walking'
@@ -152,6 +130,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   }, [quickOrigin, quickDest, favourites, selectedMode]);
 
   const firstName = user.fullName.split(' ')[0] || 'Explorer';
+  const isSameQuickEndpoints = areLocationsIdentical(quickOrigin, quickDest);
 
   return (
     <div className="w-full h-full p-6 pl-20 overflow-y-auto bg-[#07111F] text-slate-100 flex flex-col gap-6">
@@ -173,7 +152,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             Welcome back, {firstName}
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Plan preference-based routes across Bengaluru, manage your private favourite places, or benchmark 5 graph algorithms.
+            Plan preference-based routes across Bengaluru, manage your private favourite places, or benchmark 6 graph algorithms.
           </p>
         </div>
 
@@ -188,7 +167,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onLaunchPlan({ source: quickOrigin, destination: quickDest, travelMode: selectedMode })}
+            onClick={() =>
+              onLaunchPlan({
+                source: quickOrigin,
+                destination: quickDest,
+                travelMode: selectedMode,
+              })
+            }
             className="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-cyan-500/25 transition-all"
           >
             <Navigation2 className="w-4 h-4" />
@@ -197,7 +182,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </div>
       </div>
 
-      {/* Quick Route Search Card */}
+      {/* Quick Route Search Card (Uses Portal Autocomplete to guarantee zero dropdown clipping) */}
       <div className="glass-panel rounded-2xl p-5 border border-cyan-500/25 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -213,97 +198,77 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
           {/* Origin */}
-          <div className="md:col-span-5 relative">
+          <div className="md:col-span-5">
             <label className="text-[11px] font-semibold text-slate-400 block mb-1">
               Starting Point
             </label>
-            <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-900/75 border border-white/10 focus-within:border-cyan-400">
-              <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0" />
-              <input
-                type="text"
-                value={quickOriginQuery}
-                onChange={e => {
-                  setQuickOriginQuery(e.target.value);
-                  if (quickOrigin && e.target.value !== quickOrigin.name) {
-                    setQuickOrigin(null);
-                  }
-                }}
-                placeholder="Search starting location in Bengaluru..."
-                className="bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none w-full"
-              />
-            </div>
-            {originSuggestions.length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-1 z-40 glass-dropdown rounded-xl p-1 shadow-2xl max-h-48 overflow-y-auto">
-                {originSuggestions.map(p => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      setQuickOrigin(p);
-                      setQuickOriginQuery(p.name);
-                      setOriginSuggestions([]);
-                    }}
-                    className="w-full text-left p-2 rounded-lg hover:bg-blue-600/20 flex items-start gap-2"
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-white truncate">{p.name}</div>
-                      <div className="text-[10px] text-slate-400 truncate">{p.address}</div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
+            <LocationAutocompleteInput
+              value={quickOriginQuery}
+              selectedPlace={quickOrigin}
+              onQueryChange={val => {
+                setQuickOriginQuery(val);
+                if (quickOrigin && val !== quickOrigin.name) {
+                  setQuickOrigin(null);
+                }
+              }}
+              onSelectPlace={place => {
+                setQuickOrigin(place);
+                setQuickOriginQuery(place.name);
+              }}
+              onClear={() => {
+                setQuickOriginQuery('');
+                setQuickOrigin(null);
+              }}
+              placeholder="Search starting location in Bengaluru..."
+              ariaLabel="Quick route starting location"
+              dotColorClass="bg-cyan-400"
+              dotRingClass=""
+              focusBorderClass="focus-within:border-cyan-400"
+              iconAccentClass="text-cyan-400"
+              errorHighlight={isSameQuickEndpoints}
+              inputContainerClassName="px-3 py-2.5 bg-slate-900/75 rounded-xl border"
+            />
           </div>
 
           {/* Destination */}
-          <div className="md:col-span-5 relative">
+          <div className="md:col-span-5">
             <label className="text-[11px] font-semibold text-slate-400 block mb-1">
               Destination
             </label>
-            <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-900/75 border border-white/10 focus-within:border-emerald-400">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
-              <input
-                type="text"
-                value={quickDestQuery}
-                onChange={e => {
-                  setQuickDestQuery(e.target.value);
-                  if (quickDest && e.target.value !== quickDest.name) {
-                    setQuickDest(null);
-                  }
-                }}
-                placeholder="Search Bengaluru destination..."
-                className="bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none w-full"
-              />
-            </div>
-            {destSuggestions.length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-1 z-40 glass-dropdown rounded-xl p-1 shadow-2xl max-h-48 overflow-y-auto">
-                {destSuggestions.map(p => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      setQuickDest(p);
-                      setQuickDestQuery(p.name);
-                      setDestSuggestions([]);
-                    }}
-                    className="w-full text-left p-2 rounded-lg hover:bg-blue-600/20 flex items-start gap-2"
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-white truncate">{p.name}</div>
-                      <div className="text-[10px] text-slate-400 truncate">{p.address}</div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
+            <LocationAutocompleteInput
+              value={quickDestQuery}
+              selectedPlace={quickDest}
+              onQueryChange={val => {
+                setQuickDestQuery(val);
+                if (quickDest && val !== quickDest.name) {
+                  setQuickDest(null);
+                }
+              }}
+              onSelectPlace={place => {
+                setQuickDest(place);
+                setQuickDestQuery(place.name);
+              }}
+              onClear={() => {
+                setQuickDestQuery('');
+                setQuickDest(null);
+              }}
+              placeholder="Search Bengaluru destination..."
+              ariaLabel="Quick route destination"
+              dotColorClass="bg-emerald-400"
+              dotRingClass=""
+              focusBorderClass="focus-within:border-emerald-400"
+              iconAccentClass="text-emerald-400"
+              errorHighlight={isSameQuickEndpoints}
+              recentPlaces={recentDestinations}
+              inputContainerClassName="px-3 py-2.5 bg-slate-900/75 rounded-xl border"
+            />
           </div>
 
           {/* Launch Button */}
           <div className="md:col-span-2 md:pt-5">
             <button
               type="button"
+              disabled={!quickOrigin || !quickDest || isSameQuickEndpoints}
               onClick={() =>
                 onLaunchPlan({
                   source: quickOrigin,
@@ -311,13 +276,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   travelMode: selectedMode,
                 })
               }
-              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-lg shadow-blue-500/20"
+              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-lg shadow-blue-500/20"
             >
               <span>Plan Route</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
+        {isSameQuickEndpoints && (
+          <div className="p-2.5 rounded-xl bg-red-950/45 border border-red-500/35 text-xs text-red-200">
+            {SAME_LOCATION_ERROR}
+          </div>
+        )}
       </div>
 
       {/* Your Favourite Places Card */}
@@ -530,7 +500,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5"
             >
               <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Compare All 5 Algorithms</span>
+              <span>Compare All 6 Algorithms</span>
             </button>
           </div>
         </div>

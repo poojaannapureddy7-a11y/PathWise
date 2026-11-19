@@ -70,38 +70,73 @@ const ALL_ALGO_IDS: RoutingAlgorithmId[] = [
   'bellman_ford',
   'greedy_bfs',
   'bfs',
+  'dfs',
 ];
 
-const DATA_STRUCTURES_INFO = [
+const EXISTING_CORE_STRUCTURES = [
   {
-    name: 'Graph',
+    name: 'Weighted Adjacency List Graph',
     file: 'src/algorithms/Graph.ts',
-    role: 'Models Bengaluru intersections, landmarks, and transit hubs as directed/undirected vertices and weighted corridors with travel-mode filtering.',
+    role: 'Models Bengaluru intersections, landmarks, and transit hubs as vertices and weighted directed edges with travel-mode filtering.',
+    operations: 'addNode O(1) · addEdge O(1) · getNeighbors O(1)',
+    complexity: 'Space: O(V + E)',
   },
   {
-    name: 'Adjacency List',
-    file: 'Map<string, GraphEdge[]>',
-    role: 'Stores outgoing edges per vertex in O(V + E) memory so Dijkstra, A*, Greedy BFS, and BFS iterate only real connected neighbors.',
-  },
-  {
-    name: 'Binary Min-Heap',
+    name: 'Binary Min-Heap Priority Queue',
     file: 'src/algorithms/MinHeap.ts',
-    role: 'Powers O(log V) extractMin, insert, and O(log V) decreaseKey via an internal index map for Dijkstra, A*, and Greedy BFS.',
+    role: 'Maintains frontier priority order using a binary heap backed by an internal vertex-to-index Map for O(log V) decreaseKey.',
+    operations: 'insert O(log V) · extractMin O(log V) · decreaseKey O(log V)',
+    complexity: 'Space: O(V)',
   },
   {
-    name: 'FIFO Queue',
-    file: 'src/algorithms/Queue.ts',
-    role: 'Enforces First-In-First-Out level-order frontier exploration for unweighted Breadth-First Search (BFS) in O(V + E).',
+    name: 'Predecessor / Parent Hash Map',
+    file: 'src/algorithms/PathReconstruction.ts',
+    role: 'Records parent back-pointers during relaxation and traversal so the final node & coordinate sequence is reconstructed without storing paths at every vertex.',
+    operations: 'set O(1) · get O(1) · backtrack O(|path|)',
+    complexity: 'Space: O(V)',
+  },
+];
+
+const NEW_DATA_STRUCTURES = [
+  {
+    name: 'LIFO Stack (Iterative Traversal)',
+    why: 'Enables iterative Depth-First Search over deep road corridors without JavaScript recursion call-stack overflow.',
+    whereUsed: 'src/algorithms/DFS.ts',
+    operations: 'push O(1) · pop O(1) · peek O(1)',
+    complexity: 'Time: O(V + E) · Space: O(V)',
+    algorithms: 'DFS (Reachability & Topology)',
   },
   {
-    name: 'Hash Map',
-    file: 'Map<string, number> / Map<string, Node>',
-    role: 'Provides O(1) expected-time lookup for node metadata, tentative g(n)/dist scores, visited sets, and heap vertex positions.',
+    name: 'Head-Indexed Lazy-Compacting FIFO Queue',
+    why: 'Replaces naive Array.shift() O(n) removals with a head pointer + lazy slice compaction to guarantee true level-order O(V + E) BFS scaling.',
+    whereUsed: 'src/algorithms/Queue.ts & BFS.ts',
+    operations: 'enqueue O(1) · dequeue O(1) amortized · size O(1)',
+    complexity: 'Time: O(V + E) · Space: O(V)',
+    algorithms: 'BFS (Minimum Edge Hops)',
   },
   {
-    name: 'Parent Mapping',
-    file: 'Map<string, string | null>',
-    role: 'Records predecessor back-pointers during relaxation/discovery so PathReconstruction traces the final route in O(path length).',
+    name: 'Visited / Closed Hash Set',
+    why: 'Prevents redundant vertex re-expansion and infinite cycles across cyclic urban road intersections.',
+    whereUsed: 'DFS.ts, BFS.ts, Dijkstra.ts, AStar.ts',
+    operations: 'add O(1) · has O(1) · size O(1)',
+    complexity: 'Time: O(1) expected · Space: O(V)',
+    algorithms: 'Dijkstra, A*, Greedy BFS, BFS, DFS',
+  },
+  {
+    name: 'Heap Position & Tentative Score Hash Maps',
+    why: 'Maps node IDs to heap array indices and tentative g(n)/f(n)/dist values in constant expected time instead of O(V) linear scans.',
+    whereUsed: 'MinHeap.ts, AStar.ts, BellmanFord.ts',
+    operations: 'get/set O(1) expected · decreaseKey lookup O(1)',
+    complexity: 'Time: O(1) · Space: O(V)',
+    algorithms: 'Dijkstra, A*, Bellman-Ford, Greedy BFS',
+  },
+  {
+    name: 'Dynamic Path & GeoJSON Coordinate Buffers',
+    why: 'Collects reconstructed vertex sequences, edge-hop turn segments, and [lng, lat] GeoJSON polylines for MapLibre & TomTom rendering.',
+    whereUsed: 'PathReconstruction.ts & tomtomService.ts',
+    operations: 'unshift/reverse O(P) · iterate segments O(P)',
+    complexity: 'Time: O(P) · Space: O(P + C)',
+    algorithms: 'All 6 Algorithms + TomTom Route Polyline',
   },
 ];
 
@@ -199,10 +234,22 @@ export const DSAVisualizer: React.FC = () => {
     }
   }, [preset, dataset.defaultStart, dataset.defaultTarget]);
 
+  const isSameNode = startNodeId === targetNodeId;
+
   useEffect(() => {
     const validIds = new Set(dataset.visNodes.map(n => n.id));
     const sId = validIds.has(startNodeId) ? startNodeId : dataset.defaultStart;
     const tId = validIds.has(targetNodeId) ? targetNodeId : dataset.defaultTarget;
+
+    if (sId === tId) {
+      setSteps([]);
+      setFinalPath([]);
+      setHasNegativeCycle(false);
+      setExecutionMetrics(null);
+      setCurrentStepIdx(0);
+      setIsPlaying(false);
+      return;
+    }
 
     const res = runAlgorithm(dataset.graph, algorithm, sId, tId, prefs, {
       recordSteps: true,
@@ -220,6 +267,7 @@ export const DSAVisualizer: React.FC = () => {
     const validIds = new Set(dataset.visNodes.map(n => n.id));
     const sId = validIds.has(startNodeId) ? startNodeId : dataset.defaultStart;
     const tId = validIds.has(targetNodeId) ? targetNodeId : dataset.defaultTarget;
+    if (sId === tId) return null;
     return compareTwoAlgorithms(
       dataset.graph,
       algorithm,
@@ -269,7 +317,7 @@ export const DSAVisualizer: React.FC = () => {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-mono px-2 py-0.5 rounded bg-blue-500/20 text-cyan-300 border border-blue-500/30">
-              Interactive 5-Algorithm DSA Trace Lab
+              Interactive 6-Algorithm DSA Trace Lab
             </span>
             <span className="text-xs text-slate-400">
               Step {currentStepIdx + 1} of {steps.length || 1}
@@ -279,7 +327,7 @@ export const DSAVisualizer: React.FC = () => {
             See How the Algorithms Think
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Step through Dijkstra, A*, Bellman-Ford, Greedy BFS, and FIFO-Queue BFS with live Min-Heap / Queue / Parent Map inspection.
+            Step through Dijkstra, A*, Bellman-Ford, Greedy BFS, BFS, and DFS with live Min-Heap / Queue / Stack / Parent Map inspection.
           </p>
         </div>
 
@@ -405,7 +453,17 @@ export const DSAVisualizer: React.FC = () => {
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-amber-400 border border-amber-300" />
-              <span>Frontier ({algorithm === 'bfs' ? 'Queue' : algorithm === 'bellman_ford' ? 'Updated' : 'Min-Heap'})</span>
+              <span>
+                Frontier (
+                {algorithm === 'bfs'
+                  ? 'Queue'
+                  : algorithm === 'dfs'
+                  ? 'Stack'
+                  : algorithm === 'bellman_ford'
+                  ? 'Updated'
+                  : 'Min-Heap'}
+                )
+              </span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-emerald-400 border border-emerald-300" />
@@ -557,7 +615,7 @@ export const DSAVisualizer: React.FC = () => {
                       textAnchor="middle"
                     >
                       {dist !== undefined && dist !== Infinity
-                        ? algorithm === 'bfs'
+                        ? algorithm === 'bfs' || algorithm === 'dfs'
                           ? `${dist}`
                           : dist.toFixed(1)
                         : '∞'}
@@ -689,7 +747,7 @@ export const DSAVisualizer: React.FC = () => {
                     <span className="text-amber-300 shrink-0 ml-2">
                       {algorithm === 'a_star'
                         ? `f=${item.priority} (g=${item.g ?? 0}+h=${item.h ?? 0})`
-                        : algorithm === 'bfs'
+                        : algorithm === 'bfs' || algorithm === 'dfs'
                         ? `depth=${item.priority}`
                         : algorithm === 'greedy_bfs'
                         ? `h=${item.priority}`
@@ -738,7 +796,7 @@ export const DSAVisualizer: React.FC = () => {
               </div>
               <div className="p-2.5 rounded-lg bg-slate-900/60 border border-white/5">
                 <span className="text-[10px] text-slate-400 block">
-                  {algorithm === 'bfs' ? 'Queue Ops' : 'Heap Ops'}
+                  {algorithm === 'bfs' ? 'Queue Ops' : algorithm === 'dfs' ? 'Stack Ops' : 'Heap Ops'}
                 </span>
                 <span className="text-base font-bold text-cyan-400 font-mono tabular-nums">
                   {currentStep?.heapOperations || 0}
@@ -857,75 +915,156 @@ export const DSAVisualizer: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-400/35 flex flex-col gap-1">
-          <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
-            <Trophy className="w-4 h-4" />
-            <span>Best Algorithm for This Subgraph: {comparisonReport.winnerName}</span>
+        {isSameNode || !comparisonReport ? (
+          <div className="p-4 rounded-xl bg-red-950/45 border border-red-500/40 text-xs text-red-200">
+            Starting point and destination are the same. Please select a different destination.
           </div>
-          <p className="text-xs text-slate-200">{comparisonReport.verdictSummary}</p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {[comparisonReport.algoA, comparisonReport.algoB].map((item, idx) => (
-            <div
-              key={`${item.algorithmId}-${idx}`}
-              className={`p-4 rounded-xl border ${
-                item.algorithmId === comparisonReport.winnerId
-                  ? 'bg-slate-900/80 border-emerald-400/45'
-                  : 'bg-slate-900/45 border-white/10'
-              } grid grid-cols-2 gap-3 text-xs`}
-            >
-              <div className="col-span-2 flex items-center justify-between border-b border-white/5 pb-2">
-                <span className="font-bold text-white">
-                  {idx === 0 ? 'Active: ' : 'Baseline: '}
-                  {item.name}
-                </span>
-                <span className="font-mono text-[11px] text-cyan-300">{item.timeComplexity}</span>
+        ) : (
+          <>
+            <div className="p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-400/35 flex flex-col gap-1">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
+                <Trophy className="w-4 h-4" />
+                <span>Best Algorithm for This Subgraph: {comparisonReport.winnerName}</span>
               </div>
-              <div>
-                <span className="text-[10px] text-slate-400 block">Nodes Visited</span>
-                <span className="font-mono font-bold text-white">{item.nodesVisited}</span>
-              </div>
-              <div>
-                <span className="text-[10px] text-slate-400 block">Edges Explored</span>
-                <span className="font-mono font-bold text-white">{item.edgesExplored}</span>
-              </div>
-              <div>
-                <span className="text-[10px] text-slate-400 block">Segments</span>
-                <span className="font-mono font-bold text-cyan-400">{item.edgeHops}</span>
-              </div>
-              <div>
-                <span className="text-[10px] text-slate-400 block">Runtime / Cost</span>
-                <span className="font-mono font-bold text-emerald-400">
-                  {item.executionTimeMs} ms · {item.found ? item.totalCost : '∞'}
-                </span>
-              </div>
+              <p className="text-xs text-slate-200">{comparisonReport.verdictSummary}</p>
             </div>
-          ))}
-        </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[comparisonReport.algoA, comparisonReport.algoB].map((item, idx) => (
+                <div
+                  key={`${item.algorithmId}-${idx}`}
+                  className={`p-4 rounded-xl border ${
+                    item.algorithmId === comparisonReport.winnerId
+                      ? 'bg-slate-900/80 border-emerald-400/45'
+                      : 'bg-slate-900/45 border-white/10'
+                  } grid grid-cols-2 gap-3 text-xs`}
+                >
+                  <div className="col-span-2 flex items-center justify-between border-b border-white/5 pb-2">
+                    <span className="font-bold text-white">
+                      {idx === 0 ? 'Active: ' : 'Baseline: '}
+                      {item.name}
+                    </span>
+                    <span className="font-mono text-[11px] text-cyan-300">{item.timeComplexity}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 block">Nodes Visited</span>
+                    <span className="font-mono font-bold text-white">{item.nodesVisited}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 block">Edges Explored</span>
+                    <span className="font-mono font-bold text-white">{item.edgesExplored}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 block">Segments</span>
+                    <span className="font-mono font-bold text-cyan-400">{item.edgeHops}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 block">Runtime / Cost</span>
+                    <span className="font-mono font-bold text-emerald-400">
+                      {item.executionTimeMs} ms · {item.found ? item.totalCost : '∞'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </div>
 
-      {/* Data Structures Powering PathWise */}
+      {/* Existing Core Data Structures */}
       <div className="glass-panel rounded-2xl p-5 border border-white/10 space-y-4">
         <div>
-          <h2 className="text-base font-bold text-white">Data Structures Powering PathWise</h2>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+            Foundation Layer
+          </span>
+          <h2 className="text-base font-bold text-white mt-0.5">
+            Existing Core Data Structures
+          </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Core implemented structures driving graph representation, frontier scheduling, and path reconstruction
+            Baseline graph representation, priority heap, and predecessor back-pointer structures
           </p>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {DATA_STRUCTURES_INFO.map(ds => (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {EXISTING_CORE_STRUCTURES.map(ds => (
             <div
               key={ds.name}
-              className="p-3.5 rounded-xl bg-slate-900/55 border border-white/10 space-y-1.5"
+              className="p-3.5 rounded-xl bg-slate-900/55 border border-white/10 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-white">{ds.name}</span>
                 <span className="text-[10px] font-mono text-cyan-300 truncate">{ds.file}</span>
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">{ds.role}</p>
+              <div className="pt-2 border-t border-white/5 text-[10px] font-mono text-slate-300 space-y-0.5">
+                <div className="text-cyan-300">{ds.operations}</div>
+                <div className="text-slate-400">{ds.complexity}</div>
+              </div>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Dedicated Section: New Data Structures Introduced */}
+      <div className="glass-panel rounded-2xl p-5 border border-cyan-500/30 space-y-4">
+        <div>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400">
+            Algorithm &amp; Runtime Extensions
+          </span>
+          <h2 className="text-base font-bold text-white mt-0.5">
+            New Data Structures Introduced
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Specialized frontier, hash-indexing, and geometry buffer structures powering all 6 pathfinding algorithms and live map rendering
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {NEW_DATA_STRUCTURES.map(ds => (
+            <div
+              key={ds.name}
+              className="p-4 rounded-xl bg-slate-900/65 border border-cyan-500/20 space-y-2 flex flex-col justify-between"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-bold text-white">{ds.name}</span>
+                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-400/30 shrink-0">
+                    {ds.algorithms.split('(')[0].trim()}
+                  </span>
+                </div>
+                <div className="text-[10px] font-mono text-blue-300 truncate">{ds.whereUsed}</div>
+                <p className="text-[11px] text-slate-300 leading-relaxed">{ds.why}</p>
+              </div>
+
+              <div className="pt-2 border-t border-white/5 text-[10px] font-mono space-y-0.5 tabular-nums">
+                <div className="text-emerald-300">{ds.operations}</div>
+                <div className="text-cyan-300">{ds.complexity}</div>
+                <div className="text-slate-400 font-sans">Used by: {ds.algorithms}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Clearly Separated Persistent Storage Indexing Layer */}
+        <div className="p-4 rounded-xl bg-slate-950/75 border border-amber-500/30 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+              Persistent Storage Indexing Layer (Not an In-Memory Graph DSA)
+            </h3>
+            <span className="text-[10px] font-mono text-slate-400">
+              server/auth.ts · server.ts (/api/saved-routes)
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            For account-scoped Saved Routes persistence (separate from in-memory shortest-path DSAs), the backend maintains a{' '}
+            <code className="font-mono text-cyan-300">
+              savedRoutesByUserIndex: Map&lt;string, SavedRouteRecord[]&gt;
+            </code>{' '}
+            secondary hash index over persisted relational{' '}
+            <code className="font-mono text-cyan-300">saved_routes</code> records (indexed by{' '}
+            <code className="font-mono text-slate-200">user_id</code> &amp;{' '}
+            <code className="font-mono text-slate-200">id</code>). This enables{' '}
+            <span className="font-mono text-emerald-300">O(1)</span> expected user-route lookup and duplicate corridor detection across server restarts.
+          </p>
         </div>
       </div>
     </div>

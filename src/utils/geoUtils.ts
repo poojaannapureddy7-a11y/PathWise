@@ -95,3 +95,81 @@ export function interpolatePoints(p1: [number, number], p2: [number, number], st
   }
   return result;
 }
+
+export const SAME_LOCATION_ERROR =
+  'Starting point and destination are the same. Please select a different destination.';
+
+export const BENGALURU_CENTER_POINT: GeoPoint = {
+  lat: 12.9716,
+  lng: 77.5946,
+};
+
+export function isValidGeoPoint(point: GeoPoint | null | undefined): point is GeoPoint {
+  if (!point) return false;
+  return (
+    typeof point.lat === 'number' &&
+    typeof point.lng === 'number' &&
+    Number.isFinite(point.lat) &&
+    Number.isFinite(point.lng) &&
+    point.lat >= -90 &&
+    point.lat <= 90 &&
+    point.lng >= -180 &&
+    point.lng <= 180
+  );
+}
+
+export function isWithinBengaluruCoverage(point: GeoPoint | null | undefined): boolean {
+  if (!isValidGeoPoint(point)) return false;
+  return haversineDistanceKm(point, BENGALURU_CENTER_POINT) <= 60;
+}
+
+function isEphemeralPlaceId(id: string): boolean {
+  return (
+    id.startsWith('rev-') ||
+    id.startsWith('picked-') ||
+    id.startsWith('photon-') ||
+    id.startsWith('gps-') ||
+    id.startsWith('custom-')
+  );
+}
+
+function normalizeLabel(value?: string): string {
+  return (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * Reliably determines whether two selected places refer to the same physical location
+ * using canonical IDs, normalized coordinates (~30m threshold), or normalized place names.
+ */
+export function areLocationsIdentical(
+  a: { id?: string; name?: string; address?: string; lat: number; lng: number } | null | undefined,
+  b: { id?: string; name?: string; address?: string; lat: number; lng: number } | null | undefined
+): boolean {
+  if (!a || !b) return false;
+
+  if (
+    a.id &&
+    b.id &&
+    !isEphemeralPlaceId(a.id) &&
+    !isEphemeralPlaceId(b.id) &&
+    a.id === b.id
+  ) {
+    return true;
+  }
+
+  if (isValidGeoPoint(a) && isValidGeoPoint(b)) {
+    const distKm = haversineDistanceKm({ lat: a.lat, lng: a.lng }, { lat: b.lat, lng: b.lng });
+    if (distKm < 0.03) {
+      return true;
+    }
+
+    const nameA = normalizeLabel(a.name);
+    const nameB = normalizeLabel(b.name);
+    if (nameA && nameB && nameA === nameB && distKm < 0.35) {
+      return true;
+    }
+  }
+
+  return false;
+}
+

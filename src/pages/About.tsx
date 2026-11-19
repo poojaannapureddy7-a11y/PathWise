@@ -21,7 +21,7 @@ export const About: React.FC = () => {
           PathWise — Public Preference-Based Navigation System
         </h1>
         <p className="text-xs text-slate-400 mt-0.5">
-          Bengaluru multi-criteria urban mobility platform powered by 5 Graph Algorithms & 6 Core Data Structures.
+          Bengaluru multi-criteria urban mobility platform powered by 6 Graph Algorithms & 7 Core Data Structures.
         </p>
       </div>
 
@@ -42,7 +42,7 @@ export const About: React.FC = () => {
             <span>Project Objective</span>
           </h2>
           <p className="text-xs text-slate-300 leading-relaxed">
-            To architect and implement an interactive full-stack navigation platform combining spatial map visualization with 5 real graph pathfinding algorithms implemented from scratch in TypeScript. The system optimizes normalized preference weight vectors (w_D, w_T, w_R, w_P), compares algorithm efficiency, and lets registered users maintain private Favourite Places.
+            To architect and implement an interactive full-stack navigation platform combining spatial map visualization with 6 real graph pathfinding algorithms implemented from scratch in TypeScript. The system optimizes normalized preference weight vectors (w_D, w_T, w_R, w_P), compares algorithm efficiency, and lets registered users maintain private Favourite Places.
           </p>
         </div>
       </div>
@@ -89,7 +89,7 @@ export const About: React.FC = () => {
         <div className="glass-panel rounded-2xl p-5 flex flex-col gap-3">
           <h2 className="text-sm font-bold text-white flex items-center gap-2">
             <Layers className="w-4 h-4 text-blue-400" />
-            <span>Data Structures Powering PathWise (6 Core Structures)</span>
+            <span>Data Structures Powering PathWise (7 Core Structures)</span>
           </h2>
           <ul className="space-y-2 text-xs text-slate-300">
             <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
@@ -109,11 +109,15 @@ export const About: React.FC = () => {
               <span className="text-[11px] text-slate-400">O(1) amortized enqueue/dequeue structure powering level-order unweighted BFS.</span>
             </li>
             <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
-              <span className="font-bold text-white block">5. Hash Map</span>
+              <span className="font-bold text-white block">5. LIFO Stack</span>
+              <span className="text-[11px] text-slate-400">O(1) push/pop stack structure driving iterative Depth-First Search (DFS) branch exploration.</span>
+            </li>
+            <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
+              <span className="font-bold text-white block">6. Hash Map</span>
               <span className="text-[11px] text-slate-400">Constant-time lookup for tentative costs, visited state, node metadata, and heap indices.</span>
             </li>
             <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
-              <span className="font-bold text-white block">6. Parent Mapping</span>
+              <span className="font-bold text-white block">7. Parent Mapping</span>
               <span className="text-[11px] text-slate-400">Stores predecessor back-pointers for linear-time path reconstruction and turn-by-turn steps.</span>
             </li>
           </ul>
@@ -122,7 +126,7 @@ export const About: React.FC = () => {
         <div className="glass-panel rounded-2xl p-5 flex flex-col gap-3">
           <h2 className="text-sm font-bold text-white flex items-center gap-2">
             <GitBranch className="w-4 h-4 text-cyan-400" />
-            <span>5 Pathfinding Algorithms Implemented</span>
+            <span>6 Pathfinding Algorithms Implemented</span>
           </h2>
           <ul className="space-y-2 text-xs text-slate-300">
             <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
@@ -144,6 +148,10 @@ export const About: React.FC = () => {
             <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
               <span className="font-bold text-white block">5. Breadth-First Search (BFS) — O(V + E)</span>
               <span className="text-[11px] text-slate-400">FIFO Queue level-by-level traversal finding the minimum number of graph edges/road segments in an unweighted graph.</span>
+            </li>
+            <li className="p-2.5 rounded-lg bg-slate-900/40 border border-white/5">
+              <span className="font-bold text-white block">6. Depth-First Search (DFS) — O(V + E)</span>
+              <span className="text-[11px] text-slate-400">LIFO Stack deep branch exploration for unweighted graph reachability and traversal contrast against BFS and weighted optimizers.</span>
             </li>
           </ul>
         </div>

@@ -22,7 +22,6 @@ import { MapView } from '../components/MapView.tsx';
 interface ExploreProps {
   onNavigateToPlace: (place: Place) => void;
   onSetSource: (place: Place) => void;
-  useGoogleMaps?: boolean;
   isFavouritePlace?: (place: Place) => boolean;
   onToggleFavouritePlace?: (place: Place) => void;
 }
@@ -30,7 +29,6 @@ interface ExploreProps {
 export const Explore: React.FC<ExploreProps> = ({
   onNavigateToPlace,
   onSetSource,
-  useGoogleMaps = false,
   isFavouritePlace,
   onToggleFavouritePlace,
 }) => {
@@ -65,9 +63,9 @@ export const Explore: React.FC<ExploreProps> = ({
         onSetPickMode={() => {}}
         explorePlaces={places}
         onNavigateToPlace={onNavigateToPlace}
-        useGoogleMaps={useGoogleMaps}
         isFavouritePlace={isFavouritePlace}
         onToggleFavouritePlace={onToggleFavouritePlace}
+        isExploreMode={true}
       />
 
       <div className="absolute left-16 top-4 bottom-4 z-20 w-96 max-w-[calc(100vw-5rem)] pointer-events-auto flex flex-col gap-3">
@@ -79,7 +77,7 @@ export const Explore: React.FC<ExploreProps> = ({
             <div>
               <h2 className="text-sm font-bold text-white tracking-tight">Explore Bengaluru</h2>
               <p className="text-[10px] text-slate-400">
-                Discover landmarks, cafes, colleges & save favourites
+                Discover landmarks, cafes, colleges &amp; save favourites
               </p>
             </div>
           </div>

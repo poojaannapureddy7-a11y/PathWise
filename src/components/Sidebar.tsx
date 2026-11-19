@@ -69,13 +69,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'compare',
       label: 'Algorithm Arena',
       icon: <BarChart3 className="w-4 h-4" />,
-      tooltip: 'Compare All 5 Algorithms & Complexity',
+      tooltip: 'Compare All 6 Algorithms & Complexity',
     },
     {
       id: 'visualizer',
       label: 'DSA Visualizer',
       icon: <GitGraph className="w-4 h-4" />,
-      tooltip: 'Step-by-Step Interactive Trace (5 Algorithms)',
+      tooltip: 'Step-by-Step Interactive Trace (6 Algorithms)',
     },
     {
       id: 'saved',

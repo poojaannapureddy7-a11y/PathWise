@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { APIProvider } from '@vis.gl/react-google-maps';
 import { Loader2 } from 'lucide-react';
 import { Sidebar, ActivePage } from './components/Sidebar.tsx';
 import { HomeDashboard } from './pages/HomeDashboard.tsx';
@@ -17,16 +16,17 @@ import { RegisterPage } from './pages/RegisterPage.tsx';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { useFavourites } from './hooks/useFavourites.ts';
 import { AppRoutePath, isProtectedPath, useAppPathname } from './utils/router.ts';
+import { areLocationsIdentical } from './utils/geoUtils.ts';
+import { getDefaultPreferences } from './algorithms/costFunction.ts';
 import {
   FavouriteCategory,
   Place,
+  RoutePreferences,
   RoutingAlgorithmId,
   SavedRoute,
   TravelMode,
 } from './utils/types.ts';
 import { BENGALURU_PLACES } from './data/bengaluruPlaces.ts';
-
-const GOOGLE_MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
 
 function getDefaultSavedPlaces(): Place[] {
   return [
@@ -35,6 +35,133 @@ function getDefaultSavedPlaces(): Place[] {
     BENGALURU_PLACES.find(p => p.id === 'ub-city')!,
     BENGALURU_PLACES.find(p => p.id === 'mg-road-metro')!,
   ].filter(Boolean);
+}
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (parsed === null || parsed === undefined) return fallback;
+    if (Array.isArray(fallback) && !Array.isArray(parsed)) return fallback;
+    return parsed as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function sanitizeCachedSavedRoutes(items: SavedRoute[]): SavedRoute[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter(
+      item =>
+        item &&
+        typeof item === 'object' &&
+        typeof item.id === 'string' &&
+        typeof item.name === 'string' &&
+        item.source &&
+        typeof item.source.lat === 'number' &&
+        typeof item.source.lng === 'number' &&
+        item.destination &&
+        typeof item.destination.lat === 'number' &&
+        typeof item.destination.lng === 'number'
+    )
+    .map(item => {
+      const mode: TravelMode =
+        item.preferences?.travelMode &&
+        ['driving', 'cycling', 'walking', 'transit'].includes(item.preferences.travelMode)
+          ? item.preferences.travelMode
+          : 'driving';
+      return {
+        ...item,
+        coordinates: Array.isArray(item.coordinates) ? item.coordinates : [],
+        preferences: item.preferences
+          ? { ...getDefaultPreferences('balanced', mode), ...item.preferences, travelMode: mode }
+          : getDefaultPreferences('balanced', mode),
+      };
+    });
+}
+
+function writeLocalJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+interface BackendSavedRouteRecord {
+  id: string;
+  user_id: string;
+  route_name: string;
+  source_name: string;
+  source_latitude: number;
+  source_longitude: number;
+  source_address?: string;
+  destination_name: string;
+  destination_latitude: number;
+  destination_longitude: number;
+  destination_address?: string;
+  distance_km: number;
+  estimated_time: number;
+  travel_mode: string;
+  algorithm_name: string;
+  route_geometry: [number, number][];
+  preferences?: Record<string, unknown>;
+  traffic_level?: 'low' | 'moderate' | 'heavy';
+  cost?: number;
+  created_at: string;
+}
+
+function mapServerRecordToSavedRoute(rec: BackendSavedRouteRecord): SavedRoute {
+  const mode = (['driving', 'cycling', 'walking', 'transit'].includes(rec.travel_mode)
+    ? rec.travel_mode
+    : 'driving') as TravelMode;
+  const algo = (['dijkstra', 'bellman_ford', 'greedy_bfs', 'a_star', 'bfs', 'dfs'].includes(
+    rec.algorithm_name
+  )
+    ? rec.algorithm_name
+    : 'a_star') as RoutingAlgorithmId;
+
+  const fallbackPrefs = getDefaultPreferences(
+    mode === 'transit' ? 'transit' : mode === 'walking' ? 'walking' : mode === 'cycling' ? 'cycling' : 'balanced',
+    mode
+  );
+  const prefs =
+    rec.preferences && typeof rec.preferences === 'object'
+      ? ({ ...fallbackPrefs, ...rec.preferences, travelMode: mode } as RoutePreferences)
+      : fallbackPrefs;
+
+  return {
+    id: rec.id,
+    name: rec.route_name,
+    source: {
+      id: `sr-src-${rec.id}`,
+      name: rec.source_name,
+      category: 'landmark',
+      categoryLabel: 'Saved Origin',
+      address: rec.source_address || 'Bengaluru, Karnataka',
+      lat: rec.source_latitude,
+      lng: rec.source_longitude,
+    },
+    destination: {
+      id: `sr-dst-${rec.id}`,
+      name: rec.destination_name,
+      category: 'landmark',
+      categoryLabel: 'Saved Destination',
+      address: rec.destination_address || 'Bengaluru, Karnataka',
+      lat: rec.destination_latitude,
+      lng: rec.destination_longitude,
+    },
+    preferences: prefs,
+    algorithmId: algo,
+    distanceKm: rec.distance_km,
+    durationMin: rec.estimated_time,
+    cost: rec.cost,
+    coordinates: Array.isArray(rec.route_geometry) ? rec.route_geometry : [],
+    trafficLevel: rec.traffic_level,
+    savedAt: rec.created_at,
+  };
 }
 
 function pageToRoute(page: ActivePage): AppRoutePath {
@@ -102,13 +229,13 @@ function AppContent() {
 
   const [redirectAfterLogin, setRedirectAfterLogin] = useState<AppRoutePath>('/dashboard');
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [quotaExceeded, setQuotaExceeded] = useState(false);
-  const [mapsAuthFailed, setMapsAuthFailed] = useState(false);
 
   // Shared navigation state inside authenticated workspace
   const [source, setSource] = useState<Place | null>(null);
   const [destination, setDestination] = useState<Place | null>(null);
   const [pendingTravelMode, setPendingTravelMode] = useState<TravelMode | undefined>(undefined);
+  const [pendingPreferences, setPendingPreferences] = useState<RoutePreferences | null>(null);
+  const [pendingRestoreTick, setPendingRestoreTick] = useState(0);
   const [defaultTravelMode, setDefaultTravelMode] = useState<TravelMode>('driving');
   const [defaultAlgorithm, setDefaultAlgorithm] = useState<RoutingAlgorithmId>('a_star');
 
@@ -116,25 +243,6 @@ function AppContent() {
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
   const [recentDestinations, setRecentDestinations] = useState<Place[]>([]);
   const hydratedUserIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    const quotaHandler = () => setQuotaExceeded(true);
-    const authHandler = () => setMapsAuthFailed(true);
-    window.addEventListener('gmp-quota-exceeded', quotaHandler);
-    window.addEventListener('gmp-map-auth-error', authHandler);
-    return () => {
-      window.removeEventListener('gmp-quota-exceeded', quotaHandler);
-      window.removeEventListener('gmp-map-auth-error', authHandler);
-    };
-  }, []);
-
-  // Only attempt to load Google Maps JS SDK when a non-placeholder key exists and auth has not failed
-  const useGoogleMaps = Boolean(
-    GOOGLE_MAPS_API_KEY &&
-      GOOGLE_MAPS_API_KEY.length > 10 &&
-      !GOOGLE_MAPS_API_KEY.includes('YOUR_') &&
-      !mapsAuthFailed
-  );
 
   // Route protection & post-auth redirect
   useEffect(() => {
@@ -153,7 +261,7 @@ function AppContent() {
     }
   }, [isLoading, user, pathname, redirectAfterLogin, navigateTo]);
 
-  // Hydrate per-user saved places, routes, and recent destinations when user logs in
+  // Hydrate per-user saved places, saved routes (/api/saved-routes), and recent destinations
   useEffect(() => {
     if (!user) {
       hydratedUserIdRef.current = null;
@@ -165,31 +273,52 @@ function AppContent() {
 
     let active = true;
     const currentUserId = user.id;
+    const routesCacheKey = `pathwise_saved_routes_${currentUserId}`;
+    const recentsCacheKey = `pathwise_recent_dests_${currentUserId}`;
 
     async function loadUserData() {
+      const cachedRoutes = sanitizeCachedSavedRoutes(
+        readLocalJson<SavedRoute[]>(routesCacheKey, [])
+      );
+      const cachedRecents = readLocalJson<Place[]>(recentsCacheKey, []).filter(
+        p => p && typeof p.lat === 'number' && typeof p.lng === 'number' && typeof p.name === 'string'
+      );
+
       try {
-        const res = await authFetch('/api/user/data');
+        const [userDataRes, routesRes] = await Promise.all([
+          authFetch('/api/user/data'),
+          authFetch('/api/saved-routes'),
+        ]);
         if (!active) return;
-        if (res.ok) {
-          const json = await res.json();
+
+        if (userDataRes.ok) {
+          const json = await userDataRes.json();
           const data = json?.data || {};
           const places = Array.isArray(data.savedPlaces) ? (data.savedPlaces as Place[]) : [];
-          const routes = Array.isArray(data.savedRoutes) ? (data.savedRoutes as SavedRoute[]) : [];
-          const recents = Array.isArray(data.recentDestinations)
+          const serverRecents = Array.isArray(data.recentDestinations)
             ? (data.recentDestinations as Place[])
             : [];
+          setSavedPlaces(places.length > 0 ? places : getDefaultSavedPlaces());
+          setRecentDestinations(serverRecents.length > 0 ? serverRecents : cachedRecents);
+        } else {
+          setRecentDestinations(cachedRecents);
+        }
 
-          if (places.length === 0 && routes.length === 0) {
-            setSavedPlaces(getDefaultSavedPlaces());
-            setSavedRoutes([]);
-          } else {
-            setSavedPlaces(places);
-            setSavedRoutes(routes);
-          }
-          setRecentDestinations(recents);
+        if (routesRes.ok) {
+          const rJson = await routesRes.json();
+          const serverRecords = Array.isArray(rJson?.savedRoutes)
+            ? (rJson.savedRoutes as BackendSavedRouteRecord[])
+            : [];
+          const mapped = serverRecords.map(mapServerRecordToSavedRoute);
+          setSavedRoutes(mapped.length > 0 ? mapped : cachedRoutes);
+        } else {
+          setSavedRoutes(cachedRoutes);
         }
       } catch {
-        // Fallback cleanly to defaults if request fails
+        if (active) {
+          setSavedRoutes(cachedRoutes);
+          setRecentDestinations(cachedRecents);
+        }
       } finally {
         if (active) {
           hydratedUserIdRef.current = currentUserId;
@@ -203,29 +332,43 @@ function AppContent() {
     };
   }, [user, authFetch]);
 
-  // Persist user saved places, routes & recent destinations whenever updated after hydration
+  // Keep localStorage cache synchronized with savedRoutes
   useEffect(() => {
     if (!user || hydratedUserIdRef.current !== user.id) return;
+    writeLocalJson(`pathwise_saved_routes_${user.id}`, savedRoutes);
+  }, [user, savedRoutes]);
+
+  // Persist user saved places & recent destinations to backend & localStorage
+  useEffect(() => {
+    if (!user || hydratedUserIdRef.current !== user.id) return;
+
+    writeLocalJson(`pathwise_recent_dests_${user.id}`, recentDestinations);
 
     const timer = window.setTimeout(() => {
       authFetch('/api/user/data', {
         method: 'PUT',
-        body: JSON.stringify({ savedPlaces, savedRoutes, recentDestinations }),
+        body: JSON.stringify({ savedPlaces, recentDestinations }),
       }).catch(() => {
-        // Silent fallback
+        // localStorage backup remains intact
       });
-    }, 250);
+    }, 200);
 
     return () => window.clearTimeout(timer);
-  }, [user, savedPlaces, savedRoutes, recentDestinations, authFetch]);
+  }, [user, savedPlaces, recentDestinations, authFetch]);
 
   const recordRecentDestination = useCallback((place: Place) => {
     setRecentDestinations(prev => {
-      const filtered = prev.filter(
-        p => p.name.toLowerCase() !== place.name.toLowerCase()
-      );
-      return [place, ...filtered].slice(0, 8);
+      const filtered = prev.filter(p => !areLocationsIdentical(p, place));
+      return [place, ...filtered].slice(0, 10);
     });
+  }, []);
+
+  const removeRecentDestination = useCallback((place: Place) => {
+    setRecentDestinations(prev => prev.filter(p => !areLocationsIdentical(p, place)));
+  }, []);
+
+  const clearRecentDestinations = useCallback(() => {
+    setRecentDestinations([]);
   }, []);
 
   const isFavouritePlace = useCallback(
@@ -240,32 +383,146 @@ function AppContent() {
     [togglePlaceFavourite]
   );
 
-  const handleSaveRoute = (newRoute: SavedRoute) => {
-    setSavedRoutes(prev => {
-      const exists = prev.some(r => r.name === newRoute.name);
-      if (exists) return prev;
-      return [newRoute, ...prev];
-    });
-  };
+  const handleSaveRoute = useCallback(
+    async (newRoute: SavedRoute): Promise<{ ok: boolean; error?: string }> => {
+      const normalizedName = newRoute.name.trim().toLowerCase();
+      if (!normalizedName || newRoute.name.trim().length < 2) {
+        return { ok: false, error: 'Route name must be at least 2 characters.' };
+      }
 
-  const handleRemoveRoute = (routeId: string) => {
-    setSavedRoutes(prev => prev.filter(r => r.id !== routeId));
-  };
+      const existing = savedRoutes.find(r => r.name.trim().toLowerCase() === normalizedName);
+      if (existing) {
+        return { ok: false, error: `A saved route named "${existing.name}" already exists.` };
+      }
 
-  const handleRemovePlace = (placeId: string) => {
+      const sameCorridor = savedRoutes.find(
+        r =>
+          areLocationsIdentical(r.source, newRoute.source) &&
+          areLocationsIdentical(r.destination, newRoute.destination) &&
+          r.preferences.travelMode === newRoute.preferences.travelMode &&
+          (r.algorithmId || 'a_star') === (newRoute.algorithmId || 'a_star')
+      );
+      if (sameCorridor) {
+        return {
+          ok: false,
+          error: `This exact corridor is already saved as "${sameCorridor.name}".`,
+        };
+      }
+
+      try {
+        const res = await authFetch('/api/saved-routes', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: newRoute.id,
+            route_name: newRoute.name.trim(),
+            source_name: newRoute.source.name,
+            source_latitude: newRoute.source.lat,
+            source_longitude: newRoute.source.lng,
+            source_address: newRoute.source.address,
+            destination_name: newRoute.destination.name,
+            destination_latitude: newRoute.destination.lat,
+            destination_longitude: newRoute.destination.lng,
+            destination_address: newRoute.destination.address,
+            distance_km: newRoute.distanceKm,
+            estimated_time: newRoute.durationMin,
+            travel_mode: newRoute.preferences.travelMode,
+            algorithm_name: newRoute.algorithmId || 'a_star',
+            route_geometry: newRoute.coordinates || [],
+            preferences: newRoute.preferences,
+            traffic_level: newRoute.trafficLevel,
+            cost: newRoute.cost,
+            created_at: newRoute.savedAt,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'Unable to save route.' };
+        }
+        const savedRecord = data.savedRoute
+          ? mapServerRecordToSavedRoute(data.savedRoute as BackendSavedRouteRecord)
+          : newRoute;
+        setSavedRoutes(prev => [savedRecord, ...prev]);
+        return { ok: true };
+      } catch {
+        setSavedRoutes(prev => [newRoute, ...prev]);
+        return { ok: true };
+      }
+    },
+    [savedRoutes, authFetch]
+  );
+
+  const handleRenameRoute = useCallback(
+    async (routeId: string, newName: string): Promise<{ ok: boolean; error?: string }> => {
+      const trimmed = newName.trim();
+      if (trimmed.length < 2) {
+        return { ok: false, error: 'Route name must be at least 2 characters.' };
+      }
+
+      const duplicate = savedRoutes.find(
+        r => r.id !== routeId && r.name.trim().toLowerCase() === trimmed.toLowerCase()
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          error: `Another saved route named "${duplicate.name}" already exists.`,
+        };
+      }
+
+      try {
+        const res = await authFetch(`/api/saved-routes/${encodeURIComponent(routeId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ route_name: trimmed }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok && res.status !== 404) {
+          return { ok: false, error: data.error || 'Unable to rename route.' };
+        }
+        setSavedRoutes(prev =>
+          prev.map(r => (r.id === routeId ? { ...r, name: trimmed } : r))
+        );
+        return { ok: true };
+      } catch {
+        setSavedRoutes(prev =>
+          prev.map(r => (r.id === routeId ? { ...r, name: trimmed } : r))
+        );
+        return { ok: true };
+      }
+    },
+    [savedRoutes, authFetch]
+  );
+
+  const handleRemoveRoute = useCallback(
+    (routeId: string) => {
+      setSavedRoutes(prev => prev.filter(r => r.id !== routeId));
+      authFetch(`/api/saved-routes/${encodeURIComponent(routeId)}`, {
+        method: 'DELETE',
+      }).catch(() => {});
+    },
+    [authFetch]
+  );
+
+  const handleRemovePlace = useCallback((placeId: string) => {
     setSavedPlaces(prev => prev.filter(p => p.id !== placeId));
-  };
+  }, []);
 
   const handleSelectPage = (page: ActivePage) => {
     navigateTo(pageToRoute(page));
   };
 
-  const handleSelectSavedRoute = (sr: SavedRoute) => {
-    setSource(sr.source);
-    setDestination(sr.destination);
-    setPendingTravelMode(sr.preferences.travelMode);
-    navigateTo('/plan');
-  };
+  const handleSelectSavedRoute = useCallback(
+    (sr: SavedRoute) => {
+      setSource(sr.source);
+      setDestination(sr.destination);
+      setPendingTravelMode(sr.preferences.travelMode);
+      setPendingPreferences(sr.preferences);
+      if (sr.algorithmId) {
+        setDefaultAlgorithm(sr.algorithmId);
+      }
+      setPendingRestoreTick(t => t + 1);
+      navigateTo('/plan');
+    },
+    [navigateTo]
+  );
 
   const handleNavigateToPlace = (place: Place) => {
     setDestination(place);
@@ -359,138 +616,8 @@ function AppContent() {
 
   const activePage = routeToPage(pathname);
 
-  const workspaceMain = (
-    <main className="w-full h-full">
-      {activePage === 'home' && (
-        <HomeDashboard
-          user={user}
-          favourites={favourites}
-          favouritesLoading={favouritesLoading}
-          onAddFavourite={addFavourite}
-          onUpdateFavourite={updateFavourite}
-          onRemoveFavourite={removeFavourite}
-          recentDestinations={recentDestinations}
-          onSetSource={setSource}
-          onSetDestination={setDestination}
-          onLaunchPlan={handleLaunchPlan}
-          onNavigate={navigateTo}
-          isFavouritePlace={isFavouritePlace}
-          onToggleFavouritePlace={handleToggleFavouritePlace}
-        />
-      )}
-
-      {activePage === 'dashboard' && (
-        <Dashboard
-          source={source}
-          destination={destination}
-          onSourceChange={setSource}
-          onDestinationChange={setDestination}
-          savedRoutes={savedRoutes}
-          onSaveRoute={handleSaveRoute}
-          useGoogleMaps={useGoogleMaps}
-          initialTravelMode={pendingTravelMode || defaultTravelMode}
-          initialAlgorithm={defaultAlgorithm}
-          onTravelModeSynced={() => setPendingTravelMode(undefined)}
-          isFavouritePlace={isFavouritePlace}
-          onToggleFavouritePlace={p => handleToggleFavouritePlace(p)}
-          onRecordRecentDestination={recordRecentDestination}
-          onOpenArena={() => navigateTo('/compare')}
-        />
-      )}
-
-      {activePage === 'explore' && (
-        <Explore
-          onNavigateToPlace={handleNavigateToPlace}
-          onSetSource={handleSetSourceAndPlan}
-          useGoogleMaps={useGoogleMaps}
-          isFavouritePlace={isFavouritePlace}
-          onToggleFavouritePlace={p => handleToggleFavouritePlace(p)}
-        />
-      )}
-
-      {activePage === 'favourites' && (
-        <FavouritePlaces
-          favourites={favourites}
-          isLoading={favouritesLoading}
-          error={favouritesError}
-          onAddFavourite={addFavourite}
-          onUpdateFavourite={updateFavourite}
-          onRemoveFavourite={removeFavourite}
-          onNavigatePlace={handleNavigateToPlace}
-          onSetStart={handleSetSourceAndPlan}
-          onSetDest={handleNavigateToPlace}
-        />
-      )}
-
-      {activePage === 'compare' && (
-        <AlgorithmArena
-          initialSource={source}
-          initialDestination={destination}
-          onApplyToPlanner={opts =>
-            handleLaunchPlan({
-              source: opts.source,
-              destination: opts.destination,
-              algorithm: opts.algorithm,
-              travelMode: opts.travelMode,
-            })
-          }
-        />
-      )}
-
-      {activePage === 'visualizer' && <DSAVisualizer />}
-
-      {activePage === 'saved' && (
-        <SavedPlaces
-          savedPlaces={savedPlaces}
-          savedRoutes={savedRoutes}
-          onRemovePlace={handleRemovePlace}
-          onRemoveRoute={handleRemoveRoute}
-          onSelectRoute={handleSelectSavedRoute}
-          onSelectPlaceAsSource={handleSetSourceAndPlan}
-          onSelectPlaceAsDest={handleNavigateToPlace}
-          isFavouritePlace={isFavouritePlace}
-          onToggleFavouritePlace={p => handleToggleFavouritePlace(p)}
-        />
-      )}
-
-      {activePage === 'profile' && (
-        <ProfilePage
-          user={user}
-          favouritesCount={favourites.length}
-          savedRoutesCount={savedRoutes.length}
-          recentDestinationsCount={recentDestinations.length}
-          defaultTravelMode={defaultTravelMode}
-          defaultAlgorithm={defaultAlgorithm}
-          onChangeDefaultTravelMode={setDefaultTravelMode}
-          onChangeDefaultAlgorithm={setDefaultAlgorithm}
-          onNavigate={navigateTo}
-          onLogout={handleWorkspaceLogout}
-        />
-      )}
-
-      {activePage === 'about' && <About />}
-    </main>
-  );
-
   return (
     <div className="relative w-screen h-screen overflow-hidden select-none bg-[#07111F] text-[#F8FAFC] flex flex-col">
-      {quotaExceeded && (
-        <div
-          role="alert"
-          className="sticky top-0 z-50 bg-amber-950/90 border-b border-amber-500/40 px-4 py-2 text-xs text-amber-200 flex items-center justify-between gap-4"
-        >
-          <span>
-            Unable to load Google Maps tiles or live route data. Please check your network, API key configuration, or API quota.
-          </span>
-          <button
-            onClick={() => setQuotaExceeded(false)}
-            className="text-amber-300 hover:text-white font-semibold shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
       <div className="relative flex-1 w-full overflow-hidden">
         <Sidebar
           activePage={activePage}
@@ -500,27 +627,189 @@ function AppContent() {
           onLogout={handleWorkspaceLogout}
         />
 
-        {useGoogleMaps ? (
-          <APIProvider
-            apiKey={GOOGLE_MAPS_API_KEY}
-            libraries={['marker', 'routes']}
-            region="IN"
-            language="en"
-          >
-            {workspaceMain}
-          </APIProvider>
-        ) : (
-          workspaceMain
-        )}
+        <main className="w-full h-full">
+          {activePage === 'home' && (
+            <HomeDashboard
+              user={user}
+              favourites={favourites}
+              favouritesLoading={favouritesLoading}
+              onAddFavourite={addFavourite}
+              onUpdateFavourite={updateFavourite}
+              onRemoveFavourite={removeFavourite}
+              recentDestinations={recentDestinations}
+              onSetSource={setSource}
+              onSetDestination={setDestination}
+              onLaunchPlan={handleLaunchPlan}
+              onNavigate={navigateTo}
+              isFavouritePlace={isFavouritePlace}
+              onToggleFavouritePlace={handleToggleFavouritePlace}
+            />
+          )}
+
+          {activePage === 'dashboard' && (
+            <Dashboard
+              source={source}
+              destination={destination}
+              onSourceChange={setSource}
+              onDestinationChange={setDestination}
+              savedRoutes={savedRoutes}
+              onSaveRoute={handleSaveRoute}
+              onRenameSavedRoute={handleRenameRoute}
+              onDeleteSavedRoute={handleRemoveRoute}
+              onLoadSavedRoute={handleSelectSavedRoute}
+              initialTravelMode={pendingTravelMode || defaultTravelMode}
+              initialAlgorithm={defaultAlgorithm}
+              initialPreferences={pendingPreferences}
+              pendingRestoreTick={pendingRestoreTick}
+              onTravelModeSynced={() => {
+                setPendingTravelMode(undefined);
+                setPendingPreferences(null);
+              }}
+              favourites={favourites}
+              isFavouritePlace={isFavouritePlace}
+              onToggleFavouritePlace={p => handleToggleFavouritePlace(p)}
+              recentDestinations={recentDestinations}
+              onRecordRecentDestination={recordRecentDestination}
+              onRemoveRecentDestination={removeRecentDestination}
+              onClearRecentDestinations={clearRecentDestinations}
+              onOpenArena={() => navigateTo('/compare')}
+            />
+          )}
+
+          {activePage === 'explore' && (
+            <Explore
+              onNavigateToPlace={handleNavigateToPlace}
+              onSetSource={handleSetSourceAndPlan}
+              isFavouritePlace={isFavouritePlace}
+              onToggleFavouritePlace={p => handleToggleFavouritePlace(p)}
+            />
+          )}
+
+          {activePage === 'favourites' && (
+            <FavouritePlaces
+              favourites={favourites}
+              isLoading={favouritesLoading}
+              error={favouritesError}
+              onAddFavourite={addFavourite}
+              onUpdateFavourite={updateFavourite}
+              onRemoveFavourite={removeFavourite}
+              onNavigatePlace={handleNavigateToPlace}
+              onSetStart={handleSetSourceAndPlan}
+              onSetDest={handleNavigateToPlace}
+            />
+          )}
+
+          {activePage === 'compare' && (
+            <AlgorithmArena
+              initialSource={source}
+              initialDestination={destination}
+              onApplyToPlanner={opts =>
+                handleLaunchPlan({
+                  source: opts.source,
+                  destination: opts.destination,
+                  algorithm: opts.algorithm,
+                  travelMode: opts.travelMode,
+                })
+              }
+            />
+          )}
+
+          {activePage === 'visualizer' && <DSAVisualizer />}
+
+          {activePage === 'saved' && (
+            <SavedPlaces
+              savedPlaces={savedPlaces}
+              savedRoutes={savedRoutes}
+              onRemovePlace={handleRemovePlace}
+              onRemoveRoute={handleRemoveRoute}
+              onRenameRoute={handleRenameRoute}
+              onSelectRoute={handleSelectSavedRoute}
+              onSelectPlaceAsSource={handleSetSourceAndPlan}
+              onSelectPlaceAsDest={handleNavigateToPlace}
+              isFavouritePlace={isFavouritePlace}
+              onToggleFavouritePlace={p => handleToggleFavouritePlace(p)}
+            />
+          )}
+
+          {activePage === 'profile' && (
+            <ProfilePage
+              user={user}
+              favouritesCount={favourites.length}
+              savedRoutesCount={savedRoutes.length}
+              recentDestinationsCount={recentDestinations.length}
+              defaultTravelMode={defaultTravelMode}
+              defaultAlgorithm={defaultAlgorithm}
+              onChangeDefaultTravelMode={setDefaultTravelMode}
+              onChangeDefaultAlgorithm={setDefaultAlgorithm}
+              onNavigate={navigateTo}
+              onLogout={handleWorkspaceLogout}
+            />
+          )}
+
+          {activePage === 'about' && <About />}
+        </main>
       </div>
     </div>
   );
 }
 
+class RootErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Unexpected rendering error' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen w-full bg-[#07111F] text-white flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl bg-[#0B172A] border border-red-500/35 p-6 shadow-2xl space-y-4">
+            <h1 className="text-lg font-bold text-white">PathWise encountered a display error</h1>
+            <p className="text-xs text-slate-300 leading-relaxed">{this.state.message}</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white cursor-pointer"
+              >
+                Reload App
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    window.history.replaceState({}, '', '/');
+                  } catch {
+                    // ignore
+                  }
+                  window.location.reload();
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
+              >
+                Return to Home
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <RootErrorBoundary>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </RootErrorBoundary>
   );
 }

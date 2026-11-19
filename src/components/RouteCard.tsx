@@ -86,11 +86,16 @@ export const RouteCard: React.FC<RouteCardProps> = ({
                 e.stopPropagation();
                 onSave(route);
               }}
-              title={isSaved ? 'Saved to favorites' : 'Save route to favorites'}
-              className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-amber-400 transition-colors"
+              title={isSaved ? 'Bookmarked (click to remove from Saved Routes)' : 'Bookmark this route'}
+              aria-label={isSaved ? 'Remove route bookmark' : 'Bookmark route'}
+              className={`p-1.5 rounded-lg border transition-colors ${
+                isSaved
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-300 hover:bg-amber-500/30'
+                  : 'bg-slate-900/60 border-white/10 text-slate-400 hover:text-amber-300 hover:border-amber-400/40'
+              }`}
             >
               {isSaved ? (
-                <BookmarkCheck className="w-4 h-4 text-amber-400" />
+                <BookmarkCheck className="w-4 h-4 fill-amber-400/30 text-amber-300" />
               ) : (
                 <Bookmark className="w-4 h-4" />
               )}

@@ -25,6 +25,9 @@ function buildRecommendationReason(
   if (algorithmId === 'bfs') {
     return `Breadth-First Search selected the path with the fewest road segments (${edgeHops} graph edges) in an unweighted traversal, ignoring physical distance, time, and traffic weights.`;
   }
+  if (algorithmId === 'dfs') {
+    return `Depth-First Search discovered a valid connected path (${edgeHops} graph edges) via LIFO stack traversal; it demonstrates graph reachability rather than shortest weighted routing.`;
+  }
 
   if (prefs.travelMode === 'transit' && transitDetails) {
     const lineNames = Array.from(
@@ -364,8 +367,10 @@ export function reconstructRoute(
   if (prefs.profile === 'fewer_turns' && turnCount > 6) penaltyRatio += 0.15;
   if (prefs.profile === 'walking' && totalDistanceKm > 8) penaltyRatio += 0.1;
   const matchScore =
-    algorithmId === 'bfs'
-      ? 80
+    algorithmId === 'bfs' || algorithmId === 'dfs'
+      ? algorithmId === 'bfs'
+        ? 80
+        : 65
       : Math.max(70, Math.min(99, Math.round((1 - penaltyRatio) * 97)));
   const trafficDelayMin = trafficActive
     ? Math.max(0, Number((totalDurationMin - baseDurationMin).toFixed(1)))
@@ -424,7 +429,7 @@ export function reconstructRoute(
     turnCount,
     intersectionCount: pathNodeIds.length,
     edgeHops,
-    isUnweighted: algorithmId === 'bfs',
+    isUnweighted: algorithmId === 'bfs' || algorithmId === 'dfs',
     hasTolls,
     tollFeeTotal,
     algorithmUsed: ALGORITHM_CATALOG[algorithmId].name,

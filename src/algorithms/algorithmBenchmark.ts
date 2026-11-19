@@ -4,6 +4,7 @@ import { runAStar } from './AStar.ts';
 import { runBellmanFord } from './BellmanFord.ts';
 import { runGreedyBFS } from './GreedyBFS.ts';
 import { runBFS } from './BFS.ts';
+import { runDFS } from './DFS.ts';
 import { reconstructRoute } from './PathReconstruction.ts';
 import {
   ALGORITHM_CATALOG,
@@ -66,6 +67,25 @@ export function runAlgorithm(
           nodesVisited: res.metrics.nodesVisited,
           edgesExplored: res.metrics.edgesExplored,
           heapOperations: res.metrics.queueOperations,
+          executionTimeMs: res.metrics.executionTimeMs,
+        },
+        steps: res.steps,
+      };
+    }
+    case 'dfs': {
+      const res = runDFS(graph, startNodeId, targetNodeId, options);
+      const reconstructed =
+        res.pathNodeIds.length >= 2
+          ? reconstructRoute(graph, res.pathNodeIds, prefs, 'dfs')
+          : null;
+      return {
+        pathNodeIds: res.pathNodeIds,
+        totalCost: reconstructed ? reconstructed.cost : res.totalHops,
+        edgeHops: res.totalHops === Infinity ? 0 : res.totalHops,
+        metrics: {
+          nodesVisited: res.metrics.nodesVisited,
+          edgesExplored: res.metrics.edgesExplored,
+          heapOperations: res.metrics.stackOperations,
           executionTimeMs: res.metrics.executionTimeMs,
         },
         steps: res.steps,
@@ -143,6 +163,8 @@ export function benchmarkSingleAlgorithm(
       : 'No reachable path between selected nodes';
   } else if (algorithmId === 'bfs') {
     summaryNote = `Unweighted minimum segments: ${lastRes.edgeHops} edges (ignores edge weights)`;
+  } else if (algorithmId === 'dfs') {
+    summaryNote = `Unweighted depth-first traversal: ${lastRes.edgeHops} segments (not shortest-path optimal)`;
   } else if (algorithmId === 'greedy_bfs') {
     summaryNote = 'Pure heuristic traversal; optimality is not guaranteed';
   } else if (algorithmId === 'a_star') {
@@ -190,6 +212,7 @@ export function benchmarkAllAlgorithms(
     'bellman_ford',
     'greedy_bfs',
     'bfs',
+    'dfs',
   ];
   return ids.map(id => benchmarkSingleAlgorithm(graph, id, startNodeId, targetNodeId, prefs));
 }
@@ -212,7 +235,7 @@ function selectWinnerByObjective(
       verdictSummary:
         'No connected path exists between the chosen origin and destination under the active mode constraints.',
       reasons: [
-        'All 5 algorithms terminated cleanly after exhausting reachable edges without finding a path.',
+        'All 6 algorithms terminated cleanly after exhausting reachable edges without finding a path.',
       ],
     };
   }

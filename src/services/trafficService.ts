@@ -263,6 +263,6 @@ export function getBengaluruTrafficSummary(): BengaluruTrafficSummary {
     heavyCorridors: redCorridors,
     istTimeLabel,
     periodLabel,
-    statusLabel: 'Live Google Traffic + Real-Time IST Corridors',
+    statusLabel: 'TomTom Live Traffic + IST Road Telemetry',
   };
 }

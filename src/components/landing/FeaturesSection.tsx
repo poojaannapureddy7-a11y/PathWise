@@ -30,7 +30,7 @@ const FEATURES = [
   {
     title: 'Traffic-Aware Navigation',
     points: [
-      'Integrates Google Maps live traffic overlays and route telemetry when configured.',
+      'Integrates TomTom live traffic flow, incidents, and route telemetry when configured.',
       'Clearly distinguishes live API traffic data from local IST corridor estimates.',
     ],
     icon: Activity,

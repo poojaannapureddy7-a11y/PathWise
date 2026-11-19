@@ -58,6 +58,29 @@ export interface FavouritePlaceRecord {
   created_at: string;
 }
 
+export interface SavedRouteRecord {
+  id: string;
+  user_id: string;
+  route_name: string;
+  source_name: string;
+  source_latitude: number;
+  source_longitude: number;
+  source_address: string;
+  destination_name: string;
+  destination_latitude: number;
+  destination_longitude: number;
+  destination_address: string;
+  distance_km: number;
+  estimated_time: number;
+  travel_mode: string;
+  algorithm_name: string;
+  route_geometry: [number, number][];
+  preferences?: Record<string, unknown>;
+  traffic_level?: 'low' | 'moderate' | 'heavy';
+  cost?: number;
+  created_at: string;
+}
+
 export interface UserSavedData {
   savedPlaces: unknown[];
   savedRoutes: unknown[];
@@ -71,6 +94,7 @@ interface AuthStoreFile {
   passwordResets: PasswordResetEntry[];
   userData: Record<string, UserSavedData>;
   favouritePlaces: FavouritePlaceRecord[];
+  savedRoutes: SavedRouteRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -90,6 +114,7 @@ function ensureStoreLoaded(): AuthStoreFile {
       passwordResets: [],
       userData: {},
       favouritePlaces: [],
+      savedRoutes: [],
     };
     fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), 'utf-8');
     return initial;
@@ -108,7 +133,45 @@ function ensureStoreLoaded(): AuthStoreFile {
       passwordResets: Array.isArray(parsed.passwordResets) ? parsed.passwordResets : [],
       userData: parsed.userData && typeof parsed.userData === 'object' ? parsed.userData : {},
       favouritePlaces: Array.isArray(parsed.favouritePlaces) ? parsed.favouritePlaces : [],
+      savedRoutes: Array.isArray(parsed.savedRoutes) ? parsed.savedRoutes : [],
     };
+    // Migrate legacy savedRoutes embedded inside userData into top-level savedRoutes once
+    const existingIds = new Set(normalized.savedRoutes.map(r => r.id));
+    for (const [uid, data] of Object.entries(normalized.userData)) {
+      if (!data || !Array.isArray(data.savedRoutes)) continue;
+      for (const rawItem of data.savedRoutes) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const sr = rawItem as Record<string, any>;
+        const id = typeof sr.id === 'string' && sr.id ? sr.id : `rt_${crypto.randomUUID()}`;
+        if (existingIds.has(id)) continue;
+        const src = sr.source || {};
+        const dst = sr.destination || {};
+        if (!src.name || !dst.name) continue;
+        existingIds.add(id);
+        normalized.savedRoutes.push({
+          id,
+          user_id: uid,
+          route_name: typeof sr.name === 'string' && sr.name.trim() ? sr.name.trim() : `${src.name} → ${dst.name}`,
+          source_name: String(src.name),
+          source_latitude: Number(src.lat) || 0,
+          source_longitude: Number(src.lng) || 0,
+          source_address: String(src.address || 'Bengaluru, Karnataka'),
+          destination_name: String(dst.name),
+          destination_latitude: Number(dst.lat) || 0,
+          destination_longitude: Number(dst.lng) || 0,
+          destination_address: String(dst.address || 'Bengaluru, Karnataka'),
+          distance_km: Number(sr.distanceKm) || 0,
+          estimated_time: Number(sr.durationMin) || 0,
+          travel_mode: String(sr.preferences?.travelMode || 'driving'),
+          algorithm_name: String(sr.algorithmId || 'a_star'),
+          route_geometry: Array.isArray(sr.coordinates) ? sr.coordinates : [],
+          preferences: sr.preferences && typeof sr.preferences === 'object' ? sr.preferences : undefined,
+          traffic_level: sr.trafficLevel,
+          cost: typeof sr.cost === 'number' ? sr.cost : undefined,
+          created_at: typeof sr.savedAt === 'string' ? sr.savedAt : new Date().toISOString(),
+        });
+      }
+    }
     // Prune expired sessions and resets on load
     const now = Date.now();
     normalized.sessions = normalized.sessions.filter(s => s.expiresAt > now);
@@ -122,6 +185,7 @@ function ensureStoreLoaded(): AuthStoreFile {
       passwordResets: [],
       userData: {},
       favouritePlaces: [],
+      savedRoutes: [],
     };
     fs.writeFileSync(STORE_PATH, JSON.stringify(fallback, null, 2), 'utf-8');
     return fallback;
@@ -129,6 +193,18 @@ function ensureStoreLoaded(): AuthStoreFile {
 }
 
 let store: AuthStoreFile = ensureStoreLoaded();
+
+// Secondary Hash Map index: user_id -> SavedRouteRecord[] for O(1) user route lookups
+const savedRoutesByUserIndex = new Map<string, SavedRouteRecord[]>();
+function rebuildSavedRoutesIndex(): void {
+  savedRoutesByUserIndex.clear();
+  for (const route of store.savedRoutes) {
+    const list = savedRoutesByUserIndex.get(route.user_id) || [];
+    list.push(route);
+    savedRoutesByUserIndex.set(route.user_id, list);
+  }
+}
+rebuildSavedRoutesIndex();
 
 function persistStore(): void {
   if (!fs.existsSync(DATA_DIR)) {
@@ -652,6 +728,209 @@ export function deleteFavouritePlace(
   }
 
   store.favouritePlaces.splice(index, 1);
+  persistStore();
+  return { ok: true };
+}
+
+export function getUserSavedRoutes(userId: string): SavedRouteRecord[] {
+  const indexed = savedRoutesByUserIndex.get(userId) || [];
+  return [...indexed].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+}
+
+export function createSavedRoute(
+  userId: string,
+  input: Record<string, unknown>
+):
+  | { ok: true; savedRoute: SavedRouteRecord }
+  | { ok: false; status: number; error: string } {
+  const routeName = typeof input.route_name === 'string' ? input.route_name.trim() : '';
+  const sourceName = typeof input.source_name === 'string' ? input.source_name.trim() : '';
+  const destName = typeof input.destination_name === 'string' ? input.destination_name.trim() : '';
+  const srcLat = Number(input.source_latitude);
+  const srcLng = Number(input.source_longitude);
+  const dstLat = Number(input.destination_latitude);
+  const dstLng = Number(input.destination_longitude);
+  const distanceKm = Number(input.distance_km);
+  const estimatedTime = Number(input.estimated_time);
+  const travelMode = typeof input.travel_mode === 'string' ? input.travel_mode.trim() : 'driving';
+  const algorithmName =
+    typeof input.algorithm_name === 'string' ? input.algorithm_name.trim() : 'a_star';
+
+  if (routeName.length < 2 || routeName.length > 140) {
+    return { ok: false, status: 400, error: 'Route name must be between 2 and 140 characters.' };
+  }
+  if (!sourceName || !destName) {
+    return { ok: false, status: 400, error: 'Starting point and destination names are required.' };
+  }
+  if (
+    !Number.isFinite(srcLat) ||
+    !Number.isFinite(srcLng) ||
+    !Number.isFinite(dstLat) ||
+    !Number.isFinite(dstLng)
+  ) {
+    return { ok: false, status: 400, error: 'Valid source and destination coordinates are required.' };
+  }
+  if (isNearSameLocation(srcLat, srcLng, dstLat, dstLng)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Starting point and destination cannot be identical.',
+    };
+  }
+  if (!Number.isFinite(distanceKm) || distanceKm < 0 || !Number.isFinite(estimatedTime) || estimatedTime < 0) {
+    return { ok: false, status: 400, error: 'Valid distance and estimated time are required.' };
+  }
+
+  const userRoutes = savedRoutesByUserIndex.get(userId) || [];
+  const normalizedName = routeName.toLowerCase();
+  const duplicateByName = userRoutes.find(
+    r => r.route_name.trim().toLowerCase() === normalizedName
+  );
+  if (duplicateByName) {
+    return {
+      ok: false,
+      status: 409,
+      error: `A saved route named "${duplicateByName.route_name}" already exists.`,
+    };
+  }
+
+  const sameCorridor = userRoutes.find(
+    r =>
+      isNearSameLocation(r.source_latitude, r.source_longitude, srcLat, srcLng) &&
+      isNearSameLocation(r.destination_latitude, r.destination_longitude, dstLat, dstLng) &&
+      r.travel_mode === travelMode &&
+      r.algorithm_name === algorithmName
+  );
+  if (sameCorridor) {
+    return {
+      ok: false,
+      status: 409,
+      error: `This exact corridor is already saved as "${sameCorridor.route_name}".`,
+    };
+  }
+
+  const rawGeom = Array.isArray(input.route_geometry) ? input.route_geometry : [];
+  const cleanGeometry: [number, number][] = rawGeom
+    .filter(
+      (pt): pt is [number, number] =>
+        Array.isArray(pt) &&
+        pt.length >= 2 &&
+        typeof pt[0] === 'number' &&
+        typeof pt[1] === 'number' &&
+        Number.isFinite(pt[0]) &&
+        Number.isFinite(pt[1])
+    )
+    .slice(0, 2500)
+    .map(([lng, lat]) => [Number(lng.toFixed(6)), Number(lat.toFixed(6))]);
+
+  const requestedId = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : null;
+  const recordId =
+    requestedId && !store.savedRoutes.some(r => r.id === requestedId)
+      ? requestedId
+      : `rt_${crypto.randomUUID()}`;
+
+  const trafficLevel =
+    input.traffic_level === 'low' ||
+    input.traffic_level === 'moderate' ||
+    input.traffic_level === 'heavy'
+      ? input.traffic_level
+      : undefined;
+
+  const record: SavedRouteRecord = {
+    id: recordId,
+    user_id: userId,
+    route_name: routeName,
+    source_name: sourceName,
+    source_latitude: Number(srcLat.toFixed(6)),
+    source_longitude: Number(srcLng.toFixed(6)),
+    source_address:
+      typeof input.source_address === 'string' && input.source_address.trim()
+        ? input.source_address.trim().slice(0, 260)
+        : 'Bengaluru, Karnataka',
+    destination_name: destName,
+    destination_latitude: Number(dstLat.toFixed(6)),
+    destination_longitude: Number(dstLng.toFixed(6)),
+    destination_address:
+      typeof input.destination_address === 'string' && input.destination_address.trim()
+        ? input.destination_address.trim().slice(0, 260)
+        : 'Bengaluru, Karnataka',
+    distance_km: Number(distanceKm.toFixed(2)),
+    estimated_time: Number(estimatedTime.toFixed(1)),
+    travel_mode: travelMode,
+    algorithm_name: algorithmName,
+    route_geometry: cleanGeometry,
+    preferences:
+      input.preferences && typeof input.preferences === 'object'
+        ? (input.preferences as Record<string, unknown>)
+        : undefined,
+    traffic_level: trafficLevel,
+    cost: typeof input.cost === 'number' && Number.isFinite(input.cost) ? input.cost : undefined,
+    created_at:
+      typeof input.created_at === 'string' && !Number.isNaN(Date.parse(input.created_at))
+        ? input.created_at
+        : new Date().toISOString(),
+  };
+
+  store.savedRoutes.push(record);
+  rebuildSavedRoutesIndex();
+  persistStore();
+  return { ok: true, savedRoute: record };
+}
+
+export function renameSavedRoute(
+  userId: string,
+  routeId: string,
+  routeNameInput: unknown
+):
+  | { ok: true; savedRoute: SavedRouteRecord }
+  | { ok: false; status: number; error: string } {
+  const index = store.savedRoutes.findIndex(r => r.id === routeId && r.user_id === userId);
+  if (index === -1) {
+    return { ok: false, status: 404, error: 'Saved route not found for this account.' };
+  }
+
+  const nextName = typeof routeNameInput === 'string' ? routeNameInput.trim() : '';
+  if (nextName.length < 2 || nextName.length > 140) {
+    return { ok: false, status: 400, error: 'Route name must be between 2 and 140 characters.' };
+  }
+
+  const duplicate = store.savedRoutes.find(
+    r =>
+      r.user_id === userId &&
+      r.id !== routeId &&
+      r.route_name.trim().toLowerCase() === nextName.toLowerCase()
+  );
+  if (duplicate) {
+    return {
+      ok: false,
+      status: 409,
+      error: `Another saved route named "${duplicate.route_name}" already exists.`,
+    };
+  }
+
+  const updated: SavedRouteRecord = {
+    ...store.savedRoutes[index],
+    route_name: nextName,
+  };
+  store.savedRoutes[index] = updated;
+  rebuildSavedRoutesIndex();
+  persistStore();
+  return { ok: true, savedRoute: updated };
+}
+
+export function deleteSavedRoute(
+  userId: string,
+  routeId: string
+): { ok: true } | { ok: false; status: number; error: string } {
+  const index = store.savedRoutes.findIndex(r => r.id === routeId && r.user_id === userId);
+  if (index === -1) {
+    return { ok: false, status: 404, error: 'Saved route not found for this account.' };
+  }
+
+  store.savedRoutes.splice(index, 1);
+  rebuildSavedRoutesIndex();
   persistStore();
   return { ok: true };
 }

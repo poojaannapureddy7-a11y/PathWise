@@ -73,6 +73,9 @@ export function generateAlternativeRoutes(
   if (preferredAlgorithm === 'bfs') {
     primaryTitle = `Fewest Segments (${primaryResult.edgeHops} Edges)`;
     primaryTagline = 'Unweighted BFS minimum-edge path (ignores travel time & distance weights)';
+  } else if (preferredAlgorithm === 'dfs') {
+    primaryTitle = `DFS Traversal (${primaryResult.edgeHops} Edges)`;
+    primaryTagline = 'Unweighted depth-first traversal (educational; does not minimize distance or time)';
   } else if (userPrefs.travelMode === 'transit') {
     primaryTitle = 'Recommended Metro + BMTC Route';
     primaryTagline = 'Simulated Bengaluru Namma Metro & BMTC corridor';
@@ -92,9 +95,9 @@ export function generateAlternativeRoutes(
   }
 
   // 2. Alternative Route via Edge Penalty (Plateau / KSP diversion)
-  // Note: BFS ignores edge penalties since it is unweighted, so use A* for weighted diversion if BFS was primary
+  // Note: BFS/DFS ignore edge weights since they are unweighted, so use A* for weighted diversion
   const altAlgo: RoutingAlgorithmId =
-    preferredAlgorithm === 'bfs' ? 'a_star' : preferredAlgorithm;
+    preferredAlgorithm === 'bfs' || preferredAlgorithm === 'dfs' ? 'a_star' : preferredAlgorithm;
   const edgePenalties = new Map<string, number>();
   for (let i = 0; i < primaryResult.pathNodeIds.length - 1; i++) {
     const u = primaryResult.pathNodeIds[i];
@@ -112,14 +115,14 @@ export function generateAlternativeRoutes(
     calculatePathOverlap(primaryResult.pathNodeIds, altResult1.pathNodeIds) < 0.85
   ) {
     const altTitle =
-      preferredAlgorithm === 'bfs'
+      preferredAlgorithm === 'bfs' || preferredAlgorithm === 'dfs'
         ? 'Weighted Optimal Route (A*)'
         : userPrefs.travelMode === 'transit'
         ? 'Alternative Transit Corridor'
         : 'Alternative Corridor';
     const altTagline =
-      preferredAlgorithm === 'bfs'
-        ? 'Minimizes weighted time, distance, and traffic rather than segment count'
+      preferredAlgorithm === 'bfs' || preferredAlgorithm === 'dfs'
+        ? 'Minimizes weighted time, distance, and traffic rather than unweighted traversal'
         : 'Secondary diversion avoiding primary segments';
 
     const altRoute1 = reconstructRoute(
