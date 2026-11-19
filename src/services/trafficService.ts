@@ -192,13 +192,14 @@ export function classifyTrafficSeverity(multiplier: number): TrafficSeverity {
 export function getTrafficColorHex(severity: TrafficSeverity): string {
   switch (severity) {
     case 'severe':
+      return '#EF4444'; // Red (Severe congestion)
     case 'heavy':
-      return '#EF4444'; // Red
+      return '#F97316'; // Orange (Heavy traffic)
     case 'moderate':
-      return '#FACC15'; // Yellow
+      return '#FACC15'; // Yellow (Moderate traffic)
     case 'low':
     default:
-      return '#22C55E'; // Green
+      return '#22C55E'; // Green (Free flow)
   }
 }
 
@@ -212,7 +213,14 @@ export function getEdgeTrafficMultiplier(edge: GraphEdge): {
   }
 
   const { timeFactor } = getBengaluruClockContext();
-  let baseMultiplier = 1.1;
+  let baseMultiplier =
+    edge.roadType === 'arterial'
+      ? 1.38
+      : edge.roadType === 'highway' && !edge.isToll
+      ? 1.36
+      : edge.roadType === 'collector'
+      ? 1.24
+      : 1.1;
 
   for (const hotspot of BENGALURU_TRAFFIC_HOTSPOTS) {
     if (hotspot.nodeIds.includes(edge.from) || hotspot.nodeIds.includes(edge.to)) {
@@ -263,6 +271,6 @@ export function getBengaluruTrafficSummary(): BengaluruTrafficSummary {
     heavyCorridors: redCorridors,
     istTimeLabel,
     periodLabel,
-    statusLabel: 'TomTom Live Traffic + IST Road Telemetry',
+    statusLabel: 'Bengaluru Live IST Road Telemetry',
   };
 }

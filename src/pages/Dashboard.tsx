@@ -25,6 +25,7 @@ import {
 import { BENGALURU_PLACES } from '../data/bengaluruPlaces.ts';
 import { getDefaultPreferences } from '../algorithms/costFunction.ts';
 import { calculateRoutes, compareAlgorithmsForRoute } from '../services/roadNetworkService.ts';
+import { snapRoutesWithOSRM } from '../services/osrmService.ts';
 import { reverseGeocode } from '../services/geocodingService.ts';
 import {
   areLocationsIdentical,
@@ -100,7 +101,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [mapStyle, setMapStyle] = useState<MapStyleMode>('dark');
   const [showTraffic, setShowTraffic] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
-  const [trafficTick, setTrafficTick] = useState(0);
   const [fitRouteTick, setFitRouteTick] = useState(0);
 
   // Live Browser GPS state
@@ -109,6 +109,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [locationError, setLocationError] = useState<string | null>(null);
   const watchIdRef = useRef<number | null>(null);
   const sourceManuallySetRef = useRef<boolean>(false);
+  const calcRequestIdRef = useRef<number>(0);
 
   // TomTom Routing API metrics when active
   const [providerRouteMetrics, setProviderRouteMetrics] =
@@ -303,12 +304,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [source, onSourceChange, startLocationWatcher]);
 
   const runLiveCalculation = useCallback(
-    (
+    async (
       src: Place | null,
       dst: Place | null,
       prefs: RoutePreferences,
       algo: RoutingAlgorithmId
     ) => {
+      const requestId = ++calcRequestIdRef.current;
+
       if (!src || !dst) {
         setRoutes([]);
         setProviderRouteMetrics(null);
@@ -322,24 +325,35 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
 
       setIsCalculating(true);
+      setProviderRouteMetrics(null);
       try {
         const computed = calculateRoutes(src, dst, prefs, algo);
         if (computed.length === 0) {
-          setError(
-            'No valid road route found between the selected locations. Try selecting nearby major roads.'
-          );
-          setRoutes([]);
-        } else {
-          setError(null);
-          setRoutes(computed);
-          setSelectedRouteIndex(0);
+          if (requestId === calcRequestIdRef.current) {
+            setError(
+              'No valid road route found between the selected locations. Try selecting nearby major roads.'
+            );
+            setRoutes([]);
+          }
+          return;
         }
+
+        const roadSnapped = await snapRoutesWithOSRM(computed, src, dst, prefs.travelMode);
+        if (requestId !== calcRequestIdRef.current) return;
+
+        setError(null);
+        setRoutes(roadSnapped);
+        setSelectedRouteIndex(0);
+        setFitRouteTick(t => t + 1);
       } catch (err: any) {
+        if (requestId !== calcRequestIdRef.current) return;
         const message = err?.message || 'Route calculation failed.';
         setError(message);
         setRoutes([]);
       } finally {
-        setIsCalculating(false);
+        if (requestId === calcRequestIdRef.current) {
+          setIsCalculating(false);
+        }
       }
     },
     []
@@ -358,34 +372,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
       return;
     }
     setError(null);
-    runLiveCalculation(source, destination, preferences, preferredAlgorithm);
+    void runLiveCalculation(source, destination, preferences, preferredAlgorithm);
   };
-
-  useEffect(() => {
-    if (!source || !destination) {
-      setRoutes([]);
-      setProviderRouteMetrics(null);
-      setError(null);
-      return;
-    }
-    if (isSameLocation) {
-      setRoutes([]);
-      setProviderRouteMetrics(null);
-      setError(SAME_LOCATION_ERROR);
-      return;
-    }
-    runLiveCalculation(source, destination, preferences, preferredAlgorithm);
-  }, [preferences, preferredAlgorithm, source, destination, trafficTick, isSameLocation, runLiveCalculation]);
 
   const handleToggleTraffic = () => {
-    const next = !showTraffic;
-    setShowTraffic(next);
-    setPreferences(prev => ({ ...prev, trafficAware: next }));
+    setShowTraffic(prev => !prev);
   };
-
-  const handleTrafficRefresh = useCallback(() => {
-    setTrafficTick(t => t + 1);
-  }, []);
 
   const comparisonReport: AlgorithmComparisonReport | null = useMemo(() => {
     if (!isCompareOpen || !source || !destination || isSameLocation) return null;
@@ -461,7 +453,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
         showTraffic={showTraffic}
         onToggleTraffic={handleToggleTraffic}
         travelMode={preferences.travelMode}
-        onTrafficRefresh={handleTrafficRefresh}
         isFavouritePlace={isFavouritePlace}
         onToggleFavouritePlace={onToggleFavouritePlace}
         mapStyle={mapStyle}

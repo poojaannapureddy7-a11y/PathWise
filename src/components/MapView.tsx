@@ -9,7 +9,7 @@ import {
   mapStyleLayerIDs,
   type StandardStyleID,
 } from '@tomtom-org/maps-sdk/map';
-import { RefreshCw, AlertTriangle, Activity, ShieldAlert } from 'lucide-react';
+import { RefreshCw, AlertTriangle, Activity } from 'lucide-react';
 import {
   GeoPoint,
   MapStyleMode,
@@ -21,7 +21,6 @@ import {
 import { areLocationsIdentical } from '../utils/geoUtils.ts';
 import {
   BENGALURU_COORDS,
-  calculateTomTomRoutes,
   ensureTomTomConfigured,
   getTomTomApiKey,
   hasTomTomApiKey,
@@ -30,6 +29,15 @@ import {
 import { reverseGeocode } from '../services/geocodingService.ts';
 import { MapControls } from './MapControls.tsx';
 import { PlaceCard } from './PlaceCard.tsx';
+
+const MAPLIBRE_WORKER_URL =
+  typeof window !== 'undefined'
+    ? new URL('/maplibre-gl-worker.mjs', window.location.origin).href
+    : '/maplibre-gl-worker.mjs';
+
+if (typeof window !== 'undefined') {
+  maplibregl.setWorkerUrl(MAPLIBRE_WORKER_URL);
+}
 
 interface MapViewProps {
   source: Place | null;
@@ -61,7 +69,7 @@ interface MapViewProps {
   isExploreMode?: boolean;
 }
 
-type TrafficRuntimeStatus = 'loading' | 'live' | 'hidden' | 'missing_key' | 'error';
+type TrafficRuntimeStatus = 'loading' | 'live' | 'telemetry' | 'hidden';
 
 const ROUTE_ALT_SOURCE_ID = 'pathwise-alt-routes-src';
 const ROUTE_ALT_LAYER_ID = 'pathwise-alt-routes-line';
@@ -69,6 +77,7 @@ const ROUTE_ALT_HIT_LAYER_ID = 'pathwise-alt-routes-hit';
 const ROUTE_ACTIVE_SOURCE_ID = 'pathwise-active-route-src';
 const ROUTE_ACTIVE_CASING_LAYER_ID = 'pathwise-active-route-casing';
 const ROUTE_ACTIVE_LINE_LAYER_ID = 'pathwise-active-route-line';
+const ROUTE_ARROWS_SOURCE_ID = 'pathwise-active-route-arrows-src';
 const ROUTE_ARROWS_LAYER_ID = 'pathwise-active-route-arrows';
 const ARROW_ICON_ID = 'pathwise-direction-arrow';
 
@@ -76,6 +85,62 @@ function getTomTomStyleId(mode: MapStyleMode): StandardStyleID {
   if (mode === 'light') return 'streetLightDriving';
   if (mode === 'satellite') return 'streetSatellite';
   return 'streetDarkDriving';
+}
+
+let osmDarkProtocolRegistered = false;
+
+function ensureOsmDarkProtocol(): void {
+  if (typeof window === 'undefined' || osmDarkProtocolRegistered) return;
+  osmDarkProtocolRegistered = true;
+
+  maplibregl.addProtocol('osm-dark', async (params, abortController) => {
+    const httpUrl = params.url.replace(/^osm-dark:\/\//, 'https://tile.openstreetmap.org/');
+    const response = await fetch(httpUrl, {
+      signal: abortController.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`OSM tile error (${response.status})`);
+    }
+    const rawBuffer = await response.arrayBuffer();
+
+    try {
+      if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') {
+        return { data: rawBuffer };
+      }
+      const blob = new Blob([rawBuffer], { type: 'image/png' });
+      const bitmap = await createImageBitmap(blob);
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width || 256;
+      canvas.height = bitmap.height || 256;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        bitmap.close();
+        return { data: rawBuffer };
+      }
+
+      if ('filter' in ctx && typeof ctx.filter === 'string') {
+        ctx.filter = 'invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.95) saturate(0.75)';
+        ctx.drawImage(bitmap, 0, 0);
+      } else {
+        ctx.drawImage(bitmap, 0, 0);
+        ctx.globalCompositeOperation = 'difference';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      bitmap.close();
+
+      const outBlob = await new Promise<Blob | null>(resolve =>
+        canvas.toBlob(resolve, 'image/png')
+      );
+      if (!outBlob) {
+        return { data: rawBuffer };
+      }
+      const outBuffer = await outBlob.arrayBuffer();
+      return { data: outBuffer };
+    } catch {
+      return { data: rawBuffer };
+    }
+  });
 }
 
 function buildFallbackMapLibreStyle(mode: MapStyleMode): maplibregl.StyleSpecification {
@@ -92,40 +157,61 @@ function buildFallbackMapLibreStyle(mode: MapStyleMode): maplibregl.StyleSpecifi
           attribution: '© Esri, Maxar, Earthstar Geographics',
           maxzoom: 19,
         },
-        cartoLabels: {
-          type: 'raster',
-          tiles: [
-            'https://basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}@2x.png',
-          ],
-          tileSize: 256,
-          attribution: '© OpenStreetMap contributors © CARTO',
-          maxzoom: 19,
-        },
       },
       layers: [
         { id: 'esri-satellite-base', type: 'raster', source: 'esriSatellite' },
-        { id: 'carto-satellite-labels', type: 'raster', source: 'cartoLabels' },
       ],
     };
   }
 
-  const tileUrl =
-    mode === 'light'
-      ? 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png'
-      : 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png';
+  if (mode === 'light') {
+    return {
+      version: 8,
+      sources: {
+        osmLightBasemap: {
+          type: 'raster',
+          tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+          tileSize: 256,
+          attribution: '© OpenStreetMap contributors',
+          maxzoom: 19,
+        },
+      },
+      layers: [
+        { id: 'osm-light-layer', type: 'raster', source: 'osmLightBasemap' },
+      ],
+    };
+  }
+
+  ensureOsmDarkProtocol();
 
   return {
     version: 8,
     sources: {
-      cartoBasemap: {
+      osmDarkBasemap: {
         type: 'raster',
-        tiles: [tileUrl],
+        tiles: ['osm-dark://{z}/{x}/{y}.png'],
         tileSize: 256,
-        attribution: '© OpenStreetMap contributors © CARTO',
+        attribution: '© OpenStreetMap contributors',
         maxzoom: 19,
       },
     },
-    layers: [{ id: 'carto-basemap-layer', type: 'raster', source: 'cartoBasemap' }],
+    layers: [
+      {
+        id: 'osm-dark-background',
+        type: 'background',
+        paint: { 'background-color': '#0b1322' },
+      },
+      {
+        id: 'osm-dark-layer',
+        type: 'raster',
+        source: 'osmDarkBasemap',
+        paint: {
+          'raster-brightness-max': 0.94,
+          'raster-contrast': 0.1,
+          'raster-saturation': -0.15,
+        },
+      },
+    ],
   };
 }
 
@@ -223,10 +309,9 @@ export const MapView: React.FC<MapViewProps> = ({
   const [refreshTick, setRefreshTick] = useState(0);
 
   const [tomtomFailed, setTomtomFailed] = useState(false);
-  const [tomtomErrorReason, setTomtomErrorReason] = useState<string | null>(null);
   const [mapInitError, setMapInitError] = useState<string | null>(null);
   const [trafficStatus, setTrafficStatus] = useState<TrafficRuntimeStatus>(
-    hasTomTomApiKey() ? 'loading' : 'missing_key'
+    hasTomTomApiKey() ? 'loading' : showTraffic ? 'telemetry' : 'hidden'
   );
   const [tomtomRouteResult, setTomtomRouteResult] =
     useState<TomTomCalculatedRoutesResult | null>(null);
@@ -238,6 +323,8 @@ export const MapView: React.FC<MapViewProps> = ({
   const incidentsModuleRef = useRef<TrafficIncidentsModule | null>(null);
   const isTomTomActiveRef = useRef<boolean>(false);
   const prevMapStyleRef = useRef<MapStyleMode>(mapStyle);
+  const is3DRef = useRef<boolean>(is3D);
+  is3DRef.current = is3D;
 
   // Refs to keep event listeners fresh without re-creating the map
   const pickModeRef = useRef(pickMode);
@@ -302,178 +389,294 @@ export const MapView: React.FC<MapViewProps> = ({
   // Helper to add or update custom GeoJSON route + directional arrow layers on MapLibre
   const syncRouteLayersOnMap = useCallback(
     (mlMap: maplibregl.Map) => {
-      if (!mlMap || !mlMap.isStyleLoaded()) return;
+      if (!mlMap) return;
 
-      if (!mlMap.hasImage(ARROW_ICON_ID)) {
-        try {
-          mlMap.addImage(ARROW_ICON_ID, createDirectionArrowImage(), { pixelRatio: 2 });
-        } catch {
-          // Ignore duplicate image registration race
-        }
+      let styleReady = false;
+      try {
+        const st = mlMap.getStyle();
+        styleReady = Boolean(st && Array.isArray(st.layers) && st.layers.length > 0);
+      } catch {
+        styleReady = false;
       }
+      if (!styleReady) return;
 
-      const emptyFc: FeatureCollection = { type: 'FeatureCollection', features: [] };
-
-      const altFeatures: Feature<LineString>[] = [];
-      let activeCoords: [number, number][] = [];
-
-      if (!areLocationsIdentical(source, destination)) {
-        // Alternative DSA routes
-        routes.forEach((r, idx) => {
-          if (idx !== selectedRouteIndex && r.coordinates.length >= 2) {
-            altFeatures.push({
-              type: 'Feature',
-              properties: { routeIndex: idx, title: r.title },
-              geometry: { type: 'LineString', coordinates: r.coordinates },
-            });
+      try {
+        if (!mlMap.hasImage(ARROW_ICON_ID)) {
+          try {
+            mlMap.addImage(ARROW_ICON_ID, createDirectionArrowImage(), { pixelRatio: 2 });
+          } catch {
+            // Ignore duplicate image registration race
           }
-        });
+        }
 
-        // TomTom alternative routes (when driving and primary selected)
-        if (
-          tomtomRouteResult &&
-          selectedRouteIndex === 0 &&
-          travelMode !== 'transit' &&
-          tomtomRouteResult.routes.features.length > 1
-        ) {
-          tomtomRouteResult.routes.features.slice(1).forEach((feat, i) => {
-            if (feat.geometry?.coordinates && feat.geometry.coordinates.length >= 2) {
+        const defaultActiveColor =
+          travelMode === 'transit'
+            ? mapStyle === 'light'
+              ? '#9333EA'
+              : '#A855F7'
+            : mapStyle === 'light'
+            ? '#2563EB'
+            : '#06B6D4';
+        const defaultAltColor = mapStyle === 'light' ? '#475569' : '#94A3B8';
+        const casingColor = mapStyle === 'light' ? '#FFFFFF' : '#020617';
+        const casingOpacity = mapStyle === 'light' ? 0.92 : 0.88;
+
+        const emptyFc: FeatureCollection = { type: 'FeatureCollection', features: [] };
+        const altFeatures: Feature<LineString>[] = [];
+        const activeFeatures: Feature<LineString>[] = [];
+        let arrowCoords: [number, number][] = [];
+
+        if (source && destination && !areLocationsIdentical(source, destination)) {
+          // Alternative DSA routes (colored by traffic density when Traffic overlay is enabled)
+          routes.forEach((r, idx) => {
+            if (idx === selectedRouteIndex) return;
+            if (showTraffic && r.trafficSegments && r.trafficSegments.length > 0) {
+              r.trafficSegments.forEach(seg => {
+                if (seg.coordinates.length >= 2) {
+                  altFeatures.push({
+                    type: 'Feature',
+                    properties: {
+                      routeIndex: idx,
+                      title: r.title,
+                      color: seg.colorHex,
+                    },
+                    geometry: { type: 'LineString', coordinates: seg.coordinates },
+                  });
+                }
+              });
+            } else if (r.coordinates.length >= 2) {
               altFeatures.push({
                 type: 'Feature',
-                properties: { routeIndex: 0, tomtomAlt: i + 1 },
-                geometry: {
-                  type: 'LineString',
-                  coordinates: feat.geometry.coordinates as [number, number][],
+                properties: {
+                  routeIndex: idx,
+                  title: r.title,
+                  color: defaultAltColor,
                 },
+                geometry: { type: 'LineString', coordinates: r.coordinates },
               });
             }
           });
-        }
 
-        const selectedGraphRoute = routes[selectedRouteIndex];
-        if (
-          tomtomRouteResult &&
-          selectedRouteIndex === 0 &&
-          travelMode === 'driving' &&
-          tomtomRouteResult.coordinates.length >= 2
-        ) {
-          activeCoords = tomtomRouteResult.coordinates;
-        } else if (selectedGraphRoute && selectedGraphRoute.coordinates.length >= 2) {
-          activeCoords = selectedGraphRoute.coordinates;
-        } else if (tomtomRouteResult && tomtomRouteResult.coordinates.length >= 2) {
-          activeCoords = tomtomRouteResult.coordinates;
-        }
-      }
-
-      const altFc: FeatureCollection = {
-        type: 'FeatureCollection',
-        features: altFeatures,
-      };
-      const activeFc: FeatureCollection =
-        activeCoords.length >= 2
-          ? {
-              type: 'FeatureCollection',
-              features: [
-                {
+          // TomTom alternative routes (when driving and primary selected)
+          if (
+            tomtomRouteResult &&
+            selectedRouteIndex === 0 &&
+            travelMode !== 'transit' &&
+            tomtomRouteResult.routes.features.length > 1
+          ) {
+            tomtomRouteResult.routes.features.slice(1).forEach((feat, i) => {
+              if (feat.geometry?.coordinates && feat.geometry.coordinates.length >= 2) {
+                altFeatures.push({
                   type: 'Feature',
-                  properties: {},
-                  geometry: { type: 'LineString', coordinates: activeCoords },
-                },
-              ],
-            }
-          : emptyFc;
+                  properties: { routeIndex: 0, tomtomAlt: i + 1, color: defaultAltColor },
+                  geometry: {
+                    type: 'LineString',
+                    coordinates: feat.geometry.coordinates as [number, number][],
+                  },
+                });
+              }
+            });
+          }
 
-      const beforeAnchor = mlMap.getLayer(mapStyleLayerIDs.lowestLabel)
-        ? mapStyleLayerIDs.lowestLabel
-        : undefined;
+          const selectedGraphRoute = routes[selectedRouteIndex];
+          const useTomTomPrimary = Boolean(
+            tomtomRouteResult &&
+              selectedRouteIndex === 0 &&
+              travelMode === 'driving' &&
+              tomtomRouteResult.coordinates.length >= 2
+          );
 
-      // 1. Alternative routes source & layers
-      const altSrc = mlMap.getSource(ROUTE_ALT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
-      if (altSrc) {
-        altSrc.setData(altFc);
-      } else {
-        mlMap.addSource(ROUTE_ALT_SOURCE_ID, { type: 'geojson', data: altFc });
-        mlMap.addLayer(
-          {
-            id: ROUTE_ALT_LAYER_ID,
-            type: 'line',
-            source: ROUTE_ALT_SOURCE_ID,
-            layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: {
-              'line-color': mapStyle === 'light' ? '#475569' : '#94a3b8',
-              'line-width': 4,
-              'line-opacity': 0.72,
-              'line-dasharray': [2.2, 1.8],
-            },
-          },
-          beforeAnchor
-        );
-        mlMap.addLayer(
-          {
-            id: ROUTE_ALT_HIT_LAYER_ID,
-            type: 'line',
-            source: ROUTE_ALT_SOURCE_ID,
-            paint: { 'line-color': '#000000', 'line-width': 16, 'line-opacity': 0 },
-          },
-          beforeAnchor
-        );
-      }
+          if (useTomTomPrimary && tomtomRouteResult) {
+            arrowCoords = tomtomRouteResult.coordinates;
+          } else if (selectedGraphRoute && selectedGraphRoute.coordinates.length >= 2) {
+            arrowCoords = selectedGraphRoute.coordinates;
+          } else if (tomtomRouteResult && tomtomRouteResult.coordinates.length >= 2) {
+            arrowCoords = tomtomRouteResult.coordinates;
+          }
 
-      // 2. Active route source & layers
-      const activeSrc = mlMap.getSource(ROUTE_ACTIVE_SOURCE_ID) as
-        | maplibregl.GeoJSONSource
-        | undefined;
-      if (activeSrc) {
-        activeSrc.setData(activeFc);
-      } else {
-        mlMap.addSource(ROUTE_ACTIVE_SOURCE_ID, { type: 'geojson', data: activeFc });
-        mlMap.addLayer(
-          {
-            id: ROUTE_ACTIVE_CASING_LAYER_ID,
-            type: 'line',
-            source: ROUTE_ACTIVE_SOURCE_ID,
-            layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: {
-              'line-color': '#020617',
-              'line-width': 10,
-              'line-opacity': 0.85,
+          if (
+            !useTomTomPrimary &&
+            showTraffic &&
+            selectedGraphRoute?.trafficSegments &&
+            selectedGraphRoute.trafficSegments.length > 0
+          ) {
+            selectedGraphRoute.trafficSegments.forEach(seg => {
+              if (seg.coordinates.length >= 2) {
+                activeFeatures.push({
+                  type: 'Feature',
+                  properties: {
+                    color: seg.colorHex,
+                    severity: seg.severity,
+                    streetName: seg.streetName,
+                  },
+                  geometry: { type: 'LineString', coordinates: seg.coordinates },
+                });
+              }
+            });
+          } else if (arrowCoords.length >= 2) {
+            activeFeatures.push({
+              type: 'Feature',
+              properties: { color: defaultActiveColor },
+              geometry: { type: 'LineString', coordinates: arrowCoords },
+            });
+          }
+        }
+
+        const altFc: FeatureCollection = {
+          type: 'FeatureCollection',
+          features: altFeatures,
+        };
+        const activeFc: FeatureCollection =
+          activeFeatures.length > 0
+            ? { type: 'FeatureCollection', features: activeFeatures }
+            : emptyFc;
+        const arrowsFc: FeatureCollection =
+          arrowCoords.length >= 2
+            ? {
+                type: 'FeatureCollection',
+                features: [
+                  {
+                    type: 'Feature',
+                    properties: {},
+                    geometry: { type: 'LineString', coordinates: arrowCoords },
+                  },
+                ],
+              }
+            : emptyFc;
+
+        const beforeAnchor = mlMap.getLayer(mapStyleLayerIDs.lowestLabel)
+          ? mapStyleLayerIDs.lowestLabel
+          : undefined;
+
+        // 1. Alternative routes source & layers
+        const altSrc = mlMap.getSource(ROUTE_ALT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+        if (altSrc) {
+          altSrc.setData(altFc);
+          if (mlMap.getLayer(ROUTE_ALT_LAYER_ID)) {
+            mlMap.setPaintProperty(ROUTE_ALT_LAYER_ID, 'line-color', [
+              'coalesce',
+              ['get', 'color'],
+              defaultAltColor,
+            ]);
+            mlMap.setPaintProperty(ROUTE_ALT_LAYER_ID, 'line-width', showTraffic ? 4.5 : 4);
+            mlMap.setPaintProperty(ROUTE_ALT_LAYER_ID, 'line-opacity', showTraffic ? 0.65 : 0.72);
+          }
+        } else {
+          mlMap.addSource(ROUTE_ALT_SOURCE_ID, { type: 'geojson', data: altFc });
+          mlMap.addLayer(
+            {
+              id: ROUTE_ALT_LAYER_ID,
+              type: 'line',
+              source: ROUTE_ALT_SOURCE_ID,
+              layout: { 'line-join': 'round', 'line-cap': 'round' },
+              paint: {
+                'line-color': ['coalesce', ['get', 'color'], defaultAltColor],
+                'line-width': showTraffic ? 4.5 : 4,
+                'line-opacity': showTraffic ? 0.65 : 0.72,
+                'line-dasharray': [2.2, 1.8],
+              },
             },
-          },
-          beforeAnchor
-        );
-        mlMap.addLayer(
-          {
-            id: ROUTE_ACTIVE_LINE_LAYER_ID,
-            type: 'line',
-            source: ROUTE_ACTIVE_SOURCE_ID,
-            layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: {
-              'line-color': travelMode === 'transit' ? '#a855f7' : '#06b6d4',
-              'line-width': 6,
-              'line-opacity': 0.96,
+            beforeAnchor
+          );
+          mlMap.addLayer(
+            {
+              id: ROUTE_ALT_HIT_LAYER_ID,
+              type: 'line',
+              source: ROUTE_ALT_SOURCE_ID,
+              paint: { 'line-color': '#000000', 'line-width': 16, 'line-opacity': 0 },
             },
-          },
-          beforeAnchor
-        );
-        mlMap.addLayer(
-          {
-            id: ROUTE_ARROWS_LAYER_ID,
-            type: 'symbol',
-            source: ROUTE_ACTIVE_SOURCE_ID,
-            layout: {
-              'symbol-placement': 'line',
-              'symbol-spacing': 75,
-              'icon-image': ARROW_ICON_ID,
-              'icon-size': 0.72,
-              'icon-allow-overlap': true,
-              'icon-ignore-placement': true,
+            beforeAnchor
+          );
+        }
+
+        // 2. Active route source & layers (traffic-colored segments when showTraffic is active)
+        const activeSrc = mlMap.getSource(ROUTE_ACTIVE_SOURCE_ID) as
+          | maplibregl.GeoJSONSource
+          | undefined;
+        if (activeSrc) {
+          activeSrc.setData(activeFc);
+          if (mlMap.getLayer(ROUTE_ACTIVE_CASING_LAYER_ID)) {
+            mlMap.setPaintProperty(ROUTE_ACTIVE_CASING_LAYER_ID, 'line-color', casingColor);
+            mlMap.setPaintProperty(ROUTE_ACTIVE_CASING_LAYER_ID, 'line-opacity', casingOpacity);
+          }
+          if (mlMap.getLayer(ROUTE_ACTIVE_LINE_LAYER_ID)) {
+            mlMap.setPaintProperty(ROUTE_ACTIVE_LINE_LAYER_ID, 'line-color', [
+              'coalesce',
+              ['get', 'color'],
+              defaultActiveColor,
+            ]);
+          }
+        } else {
+          mlMap.addSource(ROUTE_ACTIVE_SOURCE_ID, { type: 'geojson', data: activeFc });
+          mlMap.addLayer(
+            {
+              id: ROUTE_ACTIVE_CASING_LAYER_ID,
+              type: 'line',
+              source: ROUTE_ACTIVE_SOURCE_ID,
+              layout: { 'line-join': 'round', 'line-cap': 'round' },
+              paint: {
+                'line-color': casingColor,
+                'line-width': 10.5,
+                'line-opacity': casingOpacity,
+              },
             },
-          },
-          beforeAnchor
-        );
+            beforeAnchor
+          );
+          mlMap.addLayer(
+            {
+              id: ROUTE_ACTIVE_LINE_LAYER_ID,
+              type: 'line',
+              source: ROUTE_ACTIVE_SOURCE_ID,
+              layout: { 'line-join': 'round', 'line-cap': 'round' },
+              paint: {
+                'line-color': ['coalesce', ['get', 'color'], defaultActiveColor],
+                'line-width': 6.5,
+                'line-opacity': 0.98,
+              },
+            },
+            beforeAnchor
+          );
+        }
+
+        // 3. Directional arrows along continuous active route
+        const arrowsSrc = mlMap.getSource(ROUTE_ARROWS_SOURCE_ID) as
+          | maplibregl.GeoJSONSource
+          | undefined;
+        if (arrowsSrc) {
+          arrowsSrc.setData(arrowsFc);
+        } else {
+          mlMap.addSource(ROUTE_ARROWS_SOURCE_ID, { type: 'geojson', data: arrowsFc });
+          mlMap.addLayer(
+            {
+              id: ROUTE_ARROWS_LAYER_ID,
+              type: 'symbol',
+              source: ROUTE_ARROWS_SOURCE_ID,
+              layout: {
+                'symbol-placement': 'line',
+                'symbol-spacing': 75,
+                'icon-image': ARROW_ICON_ID,
+                'icon-size': 0.72,
+                'icon-allow-overlap': true,
+                'icon-ignore-placement': true,
+              },
+            },
+            beforeAnchor
+          );
+        }
+      } catch {
+        // Ignore transient style transition errors; next style.load/effect will sync cleanly
       }
     },
-    [source, destination, routes, selectedRouteIndex, tomtomRouteResult, travelMode, mapStyle]
+    [
+      source,
+      destination,
+      routes,
+      selectedRouteIndex,
+      tomtomRouteResult,
+      travelMode,
+      mapStyle,
+      showTraffic,
+    ]
   );
 
   const syncRouteLayersRef = useRef(syncRouteLayersOnMap);
@@ -541,6 +744,9 @@ export const MapView: React.FC<MapViewProps> = ({
     };
 
     setMapInitError(null);
+    if (typeof window !== 'undefined') {
+      maplibregl.setWorkerUrl(MAPLIBRE_WORKER_URL);
+    }
 
     if (usingTomTom) {
       const apiKey = ensureTomTomConfigured() || getTomTomApiKey();
@@ -568,11 +774,10 @@ export const MapView: React.FC<MapViewProps> = ({
             maxZoom: 19,
           },
         });
-      } catch (err: any) {
+      } catch {
         isTomTomActiveRef.current = false;
-        setTomtomErrorReason(err?.message || 'Unable to initialize TomTom WebGL map canvas.');
         setTomtomFailed(true);
-        setTrafficStatus('error');
+        setTrafficStatus(showTraffic ? 'telemetry' : 'hidden');
         return;
       }
 
@@ -582,11 +787,10 @@ export const MapView: React.FC<MapViewProps> = ({
 
       attachCommonMapListeners(mlMap);
 
-      const unsubFail = ttMap._onStyleLoadFailure(err => {
+      const unsubFail = ttMap._onStyleLoadFailure(() => {
         if (disposed) return;
-        setTomtomErrorReason(err?.message || 'Failed to authenticate TomTom Maps style/tiles.');
         setTomtomFailed(true);
-        setTrafficStatus('error');
+        setTrafficStatus(showTraffic ? 'telemetry' : 'hidden');
       });
 
       mlMap.on('error', ev => {
@@ -600,9 +804,8 @@ export const MapView: React.FC<MapViewProps> = ({
           msg.includes('403') ||
           msg.toLowerCase().includes('unauthorized')
         ) {
-          setTomtomErrorReason('TomTom API key was rejected (401/403). Verify VITE_TOMTOM_API_KEY.');
           setTomtomFailed(true);
-          setTrafficStatus('error');
+          setTrafficStatus(showTraffic ? 'telemetry' : 'hidden');
         }
       });
 
@@ -620,12 +823,11 @@ export const MapView: React.FC<MapViewProps> = ({
           flowModuleRef.current = flowMod;
           incidentsModuleRef.current = incMod;
           setTrafficStatus(showTraffic ? 'live' : 'hidden');
-          sync3DModeOnMap(mlMap, is3D);
+          sync3DModeOnMap(mlMap, is3DRef.current);
           syncRouteLayersRef.current(mlMap);
-        } catch (err: any) {
+        } catch {
           if (disposed) return;
-          setTomtomErrorReason(err?.message || 'TomTom Traffic module failed to initialize.');
-          setTrafficStatus('error');
+          setTrafficStatus(showTraffic ? 'telemetry' : 'hidden');
           syncRouteLayersRef.current(mlMap);
         }
       };
@@ -653,9 +855,9 @@ export const MapView: React.FC<MapViewProps> = ({
       };
     }
 
-    // Fallback: Real MapLibre GL JS Bengaluru geography (OSM/Carto/Esri) when TomTom key is unset/invalid
+    // Bengaluru MapLibre GL JS Engine (Light / Dark / Satellite) with built-in traffic & routing
     isTomTomActiveRef.current = false;
-    setTrafficStatus(tomtomFailed ? 'error' : 'missing_key');
+    setTrafficStatus(showTraffic ? 'telemetry' : 'hidden');
 
     let mlMap: maplibregl.Map;
     try {
@@ -664,7 +866,7 @@ export const MapView: React.FC<MapViewProps> = ({
         style: buildFallbackMapLibreStyle(mapStyle),
         center: BENGALURU_COORDS,
         zoom: 11.8,
-        pitch: is3D ? 48 : 0,
+        pitch: is3DRef.current ? 48 : 0,
         bearing: -14,
         minZoom: 4,
         maxZoom: 19,
@@ -688,6 +890,13 @@ export const MapView: React.FC<MapViewProps> = ({
     mlMap.on('style.load', () => {
       if (disposed) return;
       syncRouteLayersRef.current(mlMap);
+    });
+
+    mlMap.on('styledata', () => {
+      if (disposed) return;
+      if (!mlMap.getSource(ROUTE_ACTIVE_SOURCE_ID)) {
+        syncRouteLayersRef.current(mlMap);
+      }
     });
 
     return () => {
@@ -728,12 +937,11 @@ export const MapView: React.FC<MapViewProps> = ({
       ttMap
         .setStyle(getTomTomStyleId(mapStyle))
         .then(() => {
-          sync3DModeOnMap(mlMap, is3D);
+          sync3DModeOnMap(mlMap, is3DRef.current);
           syncRouteLayersRef.current(mlMap);
         })
         .catch(() => {
-          setTomtomErrorReason('Failed to load selected TomTom map style.');
-          setTrafficStatus('error');
+          setTrafficStatus(showTraffic ? 'telemetry' : 'hidden');
         });
     } else {
       mlMap.setStyle(buildFallbackMapLibreStyle(mapStyle));
@@ -741,12 +949,12 @@ export const MapView: React.FC<MapViewProps> = ({
         syncRouteLayersRef.current(mlMap);
       });
     }
-  }, [mapStyle, sync3DModeOnMap, is3D]);
+  }, [mapStyle, sync3DModeOnMap, showTraffic]);
 
   // Sync Traffic Flow + Incidents visibility
   useEffect(() => {
     if (!usingTomTom) {
-      setTrafficStatus(tomtomFailed ? 'error' : 'missing_key');
+      setTrafficStatus(showTraffic ? 'telemetry' : 'hidden');
       return;
     }
     const flow = flowModuleRef.current;
@@ -769,9 +977,9 @@ export const MapView: React.FC<MapViewProps> = ({
     if (flow || inc) {
       setTrafficStatus(showTraffic ? 'live' : 'hidden');
     }
-  }, [showTraffic, usingTomTom, tomtomFailed]);
+  }, [showTraffic, usingTomTom]);
 
-  // Auto-refresh live traffic & TomTom routing every 90s when traffic is active
+  // Auto-refresh live traffic when active
   useEffect(() => {
     if (!usingTomTom || !showTraffic) return;
     const timer = window.setInterval(() => {
@@ -781,81 +989,10 @@ export const MapView: React.FC<MapViewProps> = ({
     return () => window.clearInterval(timer);
   }, [usingTomTom, showTraffic, onTrafficRefresh]);
 
-  // Calculate real road routes via TomTom Routing API when configured and endpoints are distinct
-  useEffect(() => {
-    let cancelled = false;
-
-    if (!source || !destination || areLocationsIdentical(source, destination)) {
-      setTomtomRouteResult(null);
-      onProviderRouteMetrics?.(null);
-      return;
-    }
-
-    if (!usingTomTom) {
-      setTomtomRouteResult(null);
-      onProviderRouteMetrics?.(null);
-      return;
-    }
-
-    // For transit mode, local simulated Metro/BMTC graph handles transit details
-    if (travelMode === 'transit') {
-      setTomtomRouteResult(null);
-      onProviderRouteMetrics?.(null);
-      return;
-    }
-
-    calculateTomTomRoutes({
-      source,
-      destination,
-      preferences: {
-        profile: 'balanced',
-        distanceWeight: 0.3,
-        timeWeight: 0.45,
-        turnWeight: 0.1,
-        preferenceWeight: 0.15,
-        avoidTolls: false,
-        avoidHighways: false,
-        preferParks: false,
-        preferCyclePaths: false,
-        preferPedestrian: false,
-        travelMode,
-        trafficAware: showTraffic,
-      },
-    })
-      .then(res => {
-        if (cancelled) return;
-        if (!res) {
-          setTomtomRouteResult(null);
-          onProviderRouteMetrics?.(null);
-          return;
-        }
-        setTomtomRouteResult(res);
-        onProviderRouteMetrics?.({
-          distanceKm: res.distanceKm,
-          durationMin: res.durationMin,
-          freeFlowDurationMin: res.freeFlowDurationMin,
-          trafficDelayMin: res.trafficDelayMin,
-          sourceLabel: 'TomTom Routing API',
-          travelMode,
-          alternativesCount: Math.max(0, (res.routes.features?.length || 1) - 1),
-          routeCoordinates: res.coordinates,
-        });
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setTomtomRouteResult(null);
-        onProviderRouteMetrics?.(null);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [source, destination, travelMode, showTraffic, refreshTick, usingTomTom, onProviderRouteMetrics]);
-
-  // Sync GeoJSON route layers whenever route data updates
+  // Sync GeoJSON route layers whenever route data, theme, or traffic display updates
   useEffect(() => {
     const mlMap = mapLibreRef.current;
-    if (!mlMap || !mlMap.isStyleLoaded()) return;
+    if (!mlMap) return;
     syncRouteLayersOnMap(mlMap);
   }, [syncRouteLayersOnMap]);
 
@@ -893,8 +1030,9 @@ export const MapView: React.FC<MapViewProps> = ({
 
   useEffect(() => {
     if (areLocationsIdentical(source, destination)) return;
+    if (routes.length === 0 && fitRouteTrigger === 0) return;
     fitCurrentRoute();
-  }, [fitRouteTrigger, routes, selectedRouteIndex, tomtomRouteResult, fitCurrentRoute, source, destination]);
+  }, [fitRouteTrigger, routes, selectedRouteIndex, fitCurrentRoute]);
 
   // Sync interactive MapLibre markers (Start, Destination, User GPS, Explore Places, Temp Click)
   useEffect(() => {
@@ -1138,39 +1276,8 @@ export const MapView: React.FC<MapViewProps> = ({
         </div>
       )}
 
-      {/* Explicit TomTom API Key / Traffic Status & Legend Overlay */}
+      {/* Traffic Density Legend Overlay */}
       <div className="absolute right-4 top-4 z-20 flex flex-col items-end gap-2 pointer-events-none">
-        {trafficStatus === 'missing_key' && (
-          <div
-            role="status"
-            className={`pointer-events-auto rounded-xl px-3.5 py-2 text-[11px] flex items-center gap-2 shadow-xl max-w-md border ${
-              isLight
-                ? 'glass-panel-light border-amber-400/70 text-amber-900'
-                : 'glass-panel border-amber-500/40 text-amber-200'
-            }`}
-          >
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>
-              Live TomTom Traffic Flow &amp; Incidents unavailable — add{' '}
-              <code className="font-mono font-bold">VITE_TOMTOM_API_KEY</code> in{' '}
-              <code className="font-mono">.env</code>. Showing real Bengaluru OSM map.
-            </span>
-          </div>
-        )}
-
-        {trafficStatus === 'error' && (
-          <div
-            role="alert"
-            className="pointer-events-auto glass-panel rounded-xl px-3.5 py-2 text-[11px] flex items-center gap-2 shadow-xl max-w-md border border-red-500/45 text-red-200"
-          >
-            <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
-            <span>
-              {tomtomErrorReason ||
-                'TomTom Maps / Traffic service unavailable. Check VITE_TOMTOM_API_KEY.'}
-            </span>
-          </div>
-        )}
-
         {showTraffic && (
           <div
             className={`pointer-events-auto rounded-xl px-3.5 py-2 text-[10px] flex flex-wrap items-center gap-2.5 shadow-xl ${
@@ -1182,19 +1289,17 @@ export const MapView: React.FC<MapViewProps> = ({
             <div className="flex items-center gap-1.5">
               <Activity
                 className={`w-3.5 h-3.5 ${
-                  trafficStatus === 'live'
-                    ? 'text-emerald-400'
-                    : trafficStatus === 'loading'
+                  trafficStatus === 'loading'
                     ? 'text-cyan-400 animate-pulse'
-                    : 'text-amber-400'
+                    : 'text-emerald-400'
                 }`}
               />
               <span className={`font-semibold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                 {trafficStatus === 'live'
-                  ? 'TomTom Live Traffic'
+                  ? 'Live Traffic'
                   : trafficStatus === 'loading'
                   ? 'Loading Traffic...'
-                  : 'Traffic Legend (Key Required)'}
+                  : 'Traffic Density'}
               </span>
             </div>
 
@@ -1207,16 +1312,12 @@ export const MapView: React.FC<MapViewProps> = ({
                 <span className="w-2.5 h-1.5 rounded-full bg-[#FACC15]" />
                 Mod
               </span>
-              <span className="flex items-center gap-1" title="Slow traffic">
-                <span className="w-2.5 h-1.5 rounded-full bg-[#F97316]" />
-                Slow
-              </span>
               <span className="flex items-center gap-1" title="Heavy congestion">
-                <span className="w-2.5 h-1.5 rounded-full bg-[#EF4444]" />
+                <span className="w-2.5 h-1.5 rounded-full bg-[#F97316]" />
                 Heavy
               </span>
-              <span className="flex items-center gap-1" title="Severe jam / Incident">
-                <span className="w-2.5 h-1.5 rounded-full bg-[#991B1B]" />
+              <span className="flex items-center gap-1" title="Severe jam">
+                <span className="w-2.5 h-1.5 rounded-full bg-[#EF4444]" />
                 Severe
               </span>
             </div>
@@ -1224,7 +1325,7 @@ export const MapView: React.FC<MapViewProps> = ({
             <button
               type="button"
               onClick={handleManualTrafficRefresh}
-              title="Refresh live traffic & route telemetry"
+              title="Refresh traffic & route telemetry"
               className={`p-1 rounded-lg border transition-colors ${
                 isLight
                   ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'

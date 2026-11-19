@@ -179,7 +179,7 @@ function validateEndpoints(source: Place, destination: Place): void {
   }
   if (!isWithinBengaluruCoverage(source) || !isWithinBengaluruCoverage(destination)) {
     throw new Error(
-      'Selected location is outside the Bengaluru local road graph coverage radius (60 km). Select Bengaluru locations for graph algorithms or use TomTom Routing API when enabled.'
+      'Selected location is outside the Bengaluru road graph coverage radius (60 km). Please select locations within Bengaluru.'
     );
   }
 }

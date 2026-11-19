@@ -352,7 +352,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
               <span className="text-[10px] text-slate-400 font-mono block truncate">
                 {preferences.travelMode === 'transit'
                   ? 'Simulated Bengaluru Metro & BMTC'
-                  : 'TomTom Maps & Graph Pathfinding'}
+                  : 'Bengaluru Maps & Graph Pathfinding'}
               </span>
             </div>
           </div>

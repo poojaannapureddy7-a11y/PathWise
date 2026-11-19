@@ -103,6 +103,17 @@ async function startServer() {
     res.json({ status: 'ok', service: 'pathwise-auth-api' });
   });
 
+  // Serve standalone MapLibre Web Worker script without Vite client transform
+  const maplibreWorkerPath = path.resolve(
+    process.cwd(),
+    'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs'
+  );
+  app.get('/maplibre-gl-worker.mjs', (_req, res) => {
+    res.type('application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(maplibreWorkerPath);
+  });
+
   // Register new account
   app.post('/api/auth/register', (req, res) => {
     const validation = validateRegistrationInput(req.body || {});
